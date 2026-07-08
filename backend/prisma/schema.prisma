@@ -1,0 +1,47 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model Account {
+  id              String          @id @default(uuid())
+  email_address   String          @unique
+  credential_hash String
+  registered_at   DateTime        @default(now())
+  mfa_challenges  AuthChallenge[]
+  vault_assets    VaultAsset[]
+}
+
+model AuthChallenge {
+  id             String   @id @default(uuid())
+  account_id     String
+  challenge_hash String
+  expires_at     DateTime
+  account        Account  @relation(fields: [account_id], references: [id], onDelete: Cascade)
+}
+
+model VaultAsset {
+  id                String         @id @default(uuid())
+  owner_id          String
+  original_filename String
+  s3_object_key     String
+  crypto_iv         String
+  pin_hash          String         // The scrambled PIN
+  failed_attempts   Int            @default(0) // Tracks wrong guesses
+  uploaded_at       DateTime       @default(now())
+  owner             Account        @relation(fields: [owner_id], references: [id], onDelete: Cascade)
+  access_tickets    AccessTicket[]
+}
+
+model AccessTicket {
+  id                 String     @id @default(uuid())
+  asset_id           String
+  recipient_identity String
+  valid_until        DateTime
+  issued_at          DateTime   @default(now())
+  asset              VaultAsset @relation(fields: [asset_id], references: [id], onDelete: Cascade)
+}

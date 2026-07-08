@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+package-lock.json
+yarn.lock
+
+# Environment Variables
+.env
+.env.local
+.env.*.local
+
+# Uploaded & Encrypted Files (Never commit user data)
+backend/uploads/
+backend/temp/
+
+# Build outputs
+frontend/dist/
+dist/
+
+# System files
+.DS_Store
+*.log
+.vscode/
+.idea/
