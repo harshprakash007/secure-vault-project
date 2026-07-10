@@ -20,7 +20,7 @@ const Login = () => {
       sessionStorage.setItem('pending_mfa_claim', email);
       navigate('/auth/challenge');
     } catch (err) {
-      setError(err.response?.data?.fault || 'Login failed. Please check your credentials.');
+      setError(err.response?.data?.fault || 'Authentication failed. Access denied.');
     }
   };
 
@@ -29,40 +29,61 @@ const Login = () => {
   };
 
   return (
-    <div className="flex flex-1 items-center justify-center bg-slate-100 p-4 min-h-screen">
-    <div className="p-10 bg-white rounded-lg shadow-sm border border-slate-200 w-full max-w-[420px]">
-    <h2 className="mb-8 text-2xl font-semibold tracking-tight text-slate-800">Log In</h2>
+    // Radial gradient background for that "glowing tech" feel
+    <div className="flex flex-1 items-center justify-center bg-slate-950 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-950/40 via-slate-950 to-slate-950 p-4 min-h-screen relative overflow-hidden">
+
+    {/* Ambient background glow orbs */}
+    <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-indigo-600/10 rounded-full blur-[120px] pointer-events-none"></div>
+    <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-cyan-600/10 rounded-full blur-[120px] pointer-events-none"></div>
+
+    {/* Glassmorphism Card */}
+    <div className="relative p-10 bg-slate-900/60 backdrop-blur-xl rounded-2xl border border-slate-700/50 shadow-[0_0_40px_-10px_rgba(99,102,241,0.15)] w-full max-w-[420px] z-10">
+
+    <div className="mb-8 text-center">
+    <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 mb-5 shadow-[0_0_20px_rgba(6,182,212,0.4)]">
+    {/* Simple lock SVG icon */}
+    <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path>
+    </svg>
+    </div>
+    <h2 className="text-3xl font-bold tracking-tight text-white">SECURE<span className="text-cyan-400">VAULT</span></h2>
+    <p className="text-sm text-slate-400 mt-2 font-medium tracking-wide">Authenticate to access enclave</p>
+    </div>
 
     {/* Display standard login errors */}
     {error && (
-      <div className="px-4 py-3 mb-6 text-sm text-red-700 bg-red-50 rounded-md border border-red-100">
+      <div className="px-4 py-3 mb-6 text-sm text-red-400 bg-red-950/40 rounded-lg border border-red-900/50 flex items-center gap-3 backdrop-blur-sm">
+      <svg className="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
       {error}
       </div>
     )}
 
     {/* Display OAuth specific errors */}
     {oauthError === 'oauth_failed' && (
-      <div className="px-4 py-3 mb-6 text-sm text-red-700 bg-red-50 rounded-md border border-red-100">
-      Google authentication failed or was cancelled. Please try again.
+      <div className="px-4 py-3 mb-6 text-sm text-red-400 bg-red-950/40 rounded-lg border border-red-900/50 flex items-center gap-3 backdrop-blur-sm">
+      <svg className="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+      Secure token exchange failed. Please retry.
       </div>
     )}
 
     <form onSubmit={handleLogin} className="space-y-5">
     <div>
-    <label className="block text-sm font-medium text-slate-600 mb-1">Email Address</label>
+    <label className="block text-[11px] font-bold tracking-widest text-slate-400 uppercase mb-2">Identity Claim (Email)</label>
     <input
     type="email"
-    className="w-full px-4 py-2.5 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500/50 transition-shadow"
+    placeholder="user@domain.com"
+    className="w-full px-4 py-3 bg-slate-950/50 border border-slate-700/50 rounded-xl text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/50 transition-all shadow-inner"
     value={email}
     onChange={(e) => setEmail(e.target.value)}
     required
     />
     </div>
     <div>
-    <label className="block text-sm font-medium text-slate-600 mb-1">Password</label>
+    <label className="block text-[11px] font-bold tracking-widest text-slate-400 uppercase mb-2">Passkey</label>
     <input
     type="password"
-    className="w-full px-4 py-2.5 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500/50 transition-shadow"
+    placeholder="••••••••"
+    className="w-full px-4 py-3 bg-slate-950/50 border border-slate-700/50 rounded-xl text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/50 transition-all shadow-inner"
     value={password}
     onChange={(e) => setPassword(e.target.value)}
     required
@@ -70,37 +91,36 @@ const Login = () => {
     </div>
     <button
     type="submit"
-    className="w-full px-4 py-2.5 mt-2 text-white bg-indigo-600 rounded-md hover:bg-indigo-700 focus:ring-4 focus:ring-indigo-100 font-medium transition-colors"
+    className="w-full px-4 py-3.5 mt-6 text-white bg-gradient-to-r from-indigo-600 to-cyan-600 rounded-xl hover:from-indigo-500 hover:to-cyan-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 font-semibold tracking-wide transition-all shadow-[0_0_20px_-5px_rgba(6,182,212,0.5)]"
     >
-    Sign In
+    INITIALIZE SESSION
     </button>
     </form>
 
-    {/* Google OAuth Section */}
-    <div className="relative my-6">
+    <div className="relative my-8">
     <div className="absolute inset-0 flex items-center">
-    <div className="w-full border-t border-slate-200"></div>
+    <div className="w-full border-t border-slate-800"></div>
     </div>
-    <div className="relative flex justify-center text-sm">
-    <span className="px-2 text-slate-500 bg-white">Or continue with</span>
+    <div className="relative flex justify-center text-[11px]">
+    <span className="px-4 text-slate-500 bg-slate-900 tracking-widest uppercase font-bold rounded-full border border-slate-800">Federated Auth</span>
     </div>
     </div>
 
     <button
     type="button"
     onClick={handleGoogleLogin}
-    className="flex items-center justify-center w-full px-4 py-2.5 space-x-3 text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-slate-200 transition-colors font-medium"
+    className="flex items-center justify-center w-full px-4 py-3 space-x-3 text-slate-300 bg-slate-800/40 border border-slate-700/50 rounded-xl hover:bg-slate-700/60 hover:text-white focus:outline-none focus:ring-2 focus:ring-slate-500 transition-all"
     >
     <img
     src="https://www.svgrepo.com/show/475656/google-color.svg"
     alt="Google"
-    className="w-5 h-5"
+    className="w-5 h-5 opacity-90 drop-shadow-md"
     />
-    <span>Google</span>
+    <span className="font-semibold tracking-wide">Continue with Google</span>
     </button>
 
     <div className="mt-8 text-sm text-center text-slate-500">
-    Don't have an account? <Link to="/auth/provision" className="text-indigo-600 hover:text-indigo-800 font-medium">Sign Up</Link>
+    Unregistered node? <Link to="/auth/provision" className="text-cyan-400 hover:text-cyan-300 hover:underline font-semibold transition-colors">Request Access</Link>
     </div>
     </div>
     </div>

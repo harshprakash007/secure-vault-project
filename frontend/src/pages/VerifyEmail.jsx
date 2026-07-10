@@ -1,26 +1,29 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import axios from 'axios'; // Or import your custom axios instance if you have one
+import axios from 'axios';
+import { Loader2, CheckCircle, AlertTriangle, ShieldCheck } from 'lucide-react';
 
 export default function VerifyEmail() {
     const { token } = useParams();
     const navigate = useNavigate();
-    const [status, setStatus] = useState('Verifying your email... Please wait.');
+
+    // We'll separate the message from the visual state (loading, success, error)
+    const [statusText, setStatusText] = useState('Authenticating node claim... Please wait.');
+    const [statusType, setStatusType] = useState('loading'); // 'loading' | 'success' | 'error'
 
     useEffect(() => {
         const verifyAccount = async () => {
             try {
-                // Call your new backend endpoint
-                // Adjust the URL if your backend runs on a different port/path
                 const response = await axios.get(`http://localhost:5000/auth/verify/${token}`);
-                
-                setStatus('✅ ' + response.data.status);
-                
-                // Redirect to login after 3 seconds
-                setTimeout(() => navigate('/login'), 3000);
+
+                setStatusType('success');
+                setStatusText(response.data.status || 'Node verified successfully.');
+
+                // Redirect to your login route after 3 seconds
+                setTimeout(() => navigate('/auth/identify'), 3000);
             } catch (error) {
-                // Show the specific error message from the backend, or a generic one
-                setStatus('❌ ' + (error.response?.data?.fault || 'Verification failed.'));
+                setStatusType('error');
+                setStatusText(error.response?.data?.fault || 'Verification sequence failed.');
             }
         };
 
@@ -28,13 +31,57 @@ export default function VerifyEmail() {
     }, [token, navigate]);
 
     return (
-        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', textAlign: 'center', fontFamily: 'sans-serif' }}>
-            <div style={{ padding: '2rem', border: '1px solid #ccc', borderRadius: '8px', maxWidth: '400px', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}>
-                <h2>Account Verification</h2>
-                <p style={{ marginTop: '1rem', fontSize: '1.1rem', color: status.includes('❌') ? 'red' : 'green' }}>
-                    {status}
-                </p>
+        // Radial gradient background
+        <div className="flex flex-1 items-center justify-center bg-slate-950 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-950/40 via-slate-950 to-slate-950 p-4 min-h-screen relative overflow-hidden">
+
+        {/* Ambient background glow orbs */}
+        <div className="absolute top-1/4 right-1/4 w-96 h-96 bg-indigo-600/10 rounded-full blur-[120px] pointer-events-none"></div>
+        <div className="absolute bottom-1/4 left-1/4 w-96 h-96 bg-cyan-600/10 rounded-full blur-[120px] pointer-events-none"></div>
+
+        {/* Glassmorphism Card */}
+        <div className="relative p-10 text-center bg-slate-900/60 backdrop-blur-xl rounded-2xl border border-slate-700/50 shadow-[0_0_40px_-10px_rgba(99,102,241,0.15)] w-full max-w-[420px] z-10">
+
+        <div className="mb-6 flex justify-center">
+        {/* Dynamic Icon based on state */}
+        {statusType === 'loading' && (
+            <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-slate-800/80 border border-slate-700/50 shadow-inner">
+            <Loader2 className="w-8 h-8 text-cyan-400 animate-spin" />
             </div>
+        )}
+        {statusType === 'success' && (
+            <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-emerald-950/40 border border-emerald-900/50 shadow-[0_0_20px_rgba(52,211,153,0.2)]">
+            <CheckCircle className="w-8 h-8 text-emerald-400" />
+            </div>
+        )}
+        {statusType === 'error' && (
+            <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-red-950/40 border border-red-900/50 shadow-[0_0_20px_rgba(248,113,113,0.2)]">
+            <AlertTriangle className="w-8 h-8 text-red-400" />
+            </div>
+        )}
+        </div>
+
+        <h2 className="text-2xl font-bold tracking-tight text-white uppercase mb-2">
+        NODE <span className="text-cyan-400">VERIFICATION</span>
+        </h2>
+
+        {/* Dynamic Status Text Box */}
+        <div className={`mt-6 p-4 rounded-xl border backdrop-blur-sm shadow-inner transition-colors ${
+            statusType === 'loading' ? 'bg-slate-950/50 border-slate-800/50 text-slate-300' :
+            statusType === 'success' ? 'bg-emerald-950/30 border-emerald-900/50 text-emerald-300' :
+            'bg-red-950/30 border-red-900/50 text-red-300'
+        }`}>
+        <p className="text-sm font-medium tracking-wide">
+        {statusText}
+        </p>
+        </div>
+
+        {statusType === 'success' && (
+            <div className="mt-8 flex items-center justify-center gap-2 text-[10px] font-bold tracking-widest text-slate-500 uppercase">
+            <ShieldCheck size={14} className="text-emerald-500" />
+            <span>Redirecting to Enclave...</span>
+            </div>
+        )}
+        </div>
         </div>
     );
 }

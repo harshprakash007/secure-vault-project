@@ -6,13 +6,14 @@ import {
   AlertTriangle,
   CheckCircle,
   Loader2,
+  ShieldAlert
 } from "lucide-react";
 import networkClient from "../api/axios";
 
 const DownloadPage = () => {
   const { id, ticketId } = useParams();
   const [pin, setPin] = useState("");
-  const [status, setStatus] = useState("idle"); // idle, downloading, success, error, destroyed
+  const [status, setStatus] = useState("idle");
   const [errorMessage, setErrorMessage] = useState("");
 
   const handleDownload = async (e) => {
@@ -27,7 +28,6 @@ const DownloadPage = () => {
     setErrorMessage("");
 
     try {
-      // responseType: 'blob' prevents React from mangling the binary file data
       const endpoint = ticketId
       ? `/assets/ticket/download/${ticketId}`
       : `/assets/download/${id}`;
@@ -40,7 +40,6 @@ const DownloadPage = () => {
         },
       );
 
-      // 1. Extract the original filename from the backend headers
       const disposition = response.headers["content-disposition"];
       let filename = "secure-file";
       if (disposition && disposition.includes("filename=")) {
@@ -52,10 +51,8 @@ const DownloadPage = () => {
         }
       }
 
-      // 2. Create a temporary URL in the browser's memory for the decrypted binary data
       const blobUrl = window.URL.createObjectURL(new Blob([response.data]));
 
-      // 3. Create a hidden HTML link, click it to trigger the OS download, then destroy it
       const link = document.createElement("a");
       link.href = blobUrl;
       link.setAttribute("download", filename);
@@ -63,12 +60,10 @@ const DownloadPage = () => {
       link.click();
       link.remove();
 
-      // Clean up the memory
       window.URL.revokeObjectURL(blobUrl);
 
       setStatus("success");
     } catch (error) {
-      // Axios returns the error JSON as a binary blob too, so we convert it back to text
       if (error.response && error.response.data instanceof Blob) {
         const textError = await error.response.data.text();
         const jsonError = JSON.parse(textError);
@@ -96,21 +91,24 @@ const DownloadPage = () => {
   // View 1: Success Screen
   if (status === "success") {
     return (
-      <div className="flex items-center justify-center min-h-screen bg-slate-50">
-        <div className="w-full max-w-md p-8 text-center bg-white border shadow-xl border-emerald-100 rounded-2xl">
-          <CheckCircle className="mx-auto mb-4 text-emerald-500" size={48} />
-          <h2 className="text-2xl font-bold text-slate-800">
-            Transfer Complete
-          </h2>
-          <p className="mt-2 text-slate-600">
-            The file has been successfully decrypted and downloaded to your
-            device.
-          </p>
-          <p className="px-4 py-3 mt-6 text-sm font-medium text-emerald-800 bg-emerald-50 rounded-lg">
-            The encrypted payload has been permanently destroyed from our
-            servers.
-          </p>
-        </div>
+      <div className="flex items-center justify-center min-h-screen bg-slate-950 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-slate-950 p-4">
+      <div className="w-full max-w-md p-10 text-center bg-slate-900/60 backdrop-blur-xl border shadow-[0_0_40px_-10px_rgba(16,185,129,0.2)] border-emerald-900/50 rounded-2xl relative overflow-hidden">
+      <div className="absolute -top-24 -right-24 w-48 h-48 bg-emerald-600/10 rounded-full blur-[60px]"></div>
+
+      <CheckCircle className="mx-auto mb-6 text-emerald-400 drop-shadow-[0_0_15px_rgba(52,211,153,0.5)]" size={56} />
+      <h2 className="text-2xl font-bold tracking-tight text-white mb-2">
+      TRANSFER COMPLETE
+      </h2>
+      <p className="text-slate-400 font-medium tracking-wide">
+      Payload decrypted and transferred to local storage.
+      </p>
+      <div className="p-4 mt-8 text-xs font-bold tracking-widest text-emerald-400 uppercase bg-emerald-950/40 border border-emerald-900/50 rounded-xl shadow-inner">
+      <span className="flex items-center justify-center gap-2">
+      <CheckCircle size={14} />
+      Host Payload Purged
+      </span>
+      </div>
+      </div>
       </div>
     );
   }
@@ -118,81 +116,91 @@ const DownloadPage = () => {
   // View 2: Destroyed/Locked Screen
   if (status === "destroyed") {
     return (
-      <div className="flex items-center justify-center min-h-screen bg-slate-50">
-        <div className="w-full max-w-md p-8 text-center bg-white border shadow-xl border-red-100 rounded-2xl">
-          <AlertTriangle className="mx-auto mb-4 text-red-500" size={48} />
-          <h2 className="text-2xl font-bold text-slate-800">Access Denied</h2>
-          <p className="mt-2 text-slate-600">{errorMessage}</p>
-        </div>
+      <div className="flex items-center justify-center min-h-screen bg-slate-950 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-slate-950 p-4">
+      <div className="w-full max-w-md p-10 text-center bg-slate-900/60 backdrop-blur-xl border shadow-[0_0_40px_-10px_rgba(239,68,68,0.2)] border-red-900/50 rounded-2xl relative overflow-hidden">
+      <div className="absolute -top-24 -left-24 w-48 h-48 bg-red-600/10 rounded-full blur-[60px]"></div>
+
+      <ShieldAlert className="mx-auto mb-6 text-red-500 drop-shadow-[0_0_15px_rgba(248,113,113,0.5)]" size={56} />
+      <h2 className="text-2xl font-bold tracking-tight text-white mb-2 uppercase">
+      ACCESS DENIED
+      </h2>
+      <p className="text-red-400/80 font-mono text-sm uppercase tracking-wide bg-red-950/30 p-3 rounded-lg border border-red-900/50 mt-4">
+      {errorMessage}
+      </p>
+      </div>
       </div>
     );
   }
 
   // View 3: Default PIN Entry Screen
   return (
-    <div className="flex items-center justify-center min-h-screen px-4 bg-slate-50">
-      <div className="w-full max-w-md p-8 bg-white border shadow-xl border-slate-200 rounded-2xl">
-        <div className="flex justify-center mb-6">
-          <div className="p-3 text-indigo-600 rounded-full bg-indigo-50">
-            <Lock size={32} />
-          </div>
-        </div>
+    <div className="flex flex-1 items-center justify-center bg-slate-950 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-950/40 via-slate-950 to-slate-950 p-4 min-h-screen relative overflow-hidden">
 
-        <h1 className="mb-2 text-2xl font-bold text-center text-slate-800">
-          Secure Payload Delivery
-        </h1>
-        <p className="mb-6 text-sm text-center text-slate-500">
-          This file is encrypted. Enter the PIN provided by the sender to begin
-          the decryption stream.
-        </p>
+    {/* Ambient background glow orbs */}
+    <div className="absolute top-1/4 right-1/4 w-96 h-96 bg-indigo-600/10 rounded-full blur-[120px] pointer-events-none"></div>
+    <div className="absolute bottom-1/4 left-1/4 w-96 h-96 bg-cyan-600/10 rounded-full blur-[120px] pointer-events-none"></div>
 
-        {errorMessage && (
-          <div className="flex items-center p-3 mb-6 space-x-2 text-sm text-red-700 rounded-lg bg-red-50">
-            <AlertTriangle size={16} />
-            <span>{errorMessage}</span>
-          </div>
-        )}
+    <div className="relative p-10 bg-slate-900/60 backdrop-blur-xl rounded-2xl border border-slate-700/50 shadow-[0_0_40px_-10px_rgba(99,102,241,0.15)] w-full max-w-[420px] z-10">
 
-        <form onSubmit={handleDownload} className="space-y-4">
-          <div>
-            <label className="block mb-2 text-sm font-medium text-slate-700">
-              Decryption PIN
-            </label>
-            <input
-              type="password"
-              value={pin}
-              onChange={(e) => setPin(e.target.value)}
-              placeholder="Enter PIN"
-              className="w-full px-4 py-3 text-lg text-center tracking-[0.5em] border rounded-lg border-slate-300 focus:ring-2 focus:ring-indigo-600 focus:border-transparent outline-none"
-              disabled={status === "downloading"}
-              autoFocus
-            />
-          </div>
+    <div className="mb-8 text-center">
+    <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 mb-5 shadow-[0_0_20px_rgba(6,182,212,0.4)]">
+    <Lock size={24} className="text-white" />
+    </div>
+    <h1 className="text-2xl font-bold tracking-tight text-white uppercase">
+    SECURE<span className="text-cyan-400">DELIVERY</span>
+    </h1>
+    <p className="mt-2 text-sm text-slate-400 font-medium tracking-wide">
+    Encrypted payload awaiting extraction. Enter cryptographic PIN.
+    </p>
+    </div>
 
-          <button
-            type="submit"
-            disabled={status === "downloading" || pin.length < 4}
-            className="flex items-center justify-center w-full px-4 py-3 text-sm font-medium text-white transition-colors border border-transparent rounded-lg shadow-sm bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {status === "downloading" ? (
-              <>
-                <Loader2 className="mr-2 animate-spin" size={18} />
-                Decrypting & Streaming...
-              </>
-            ) : (
-              <>
-                <Download className="mr-2" size={18} />
-                Authenticate & Download
-              </>
-            )}
-          </button>
-        </form>
-
-        <p className="mt-6 text-xs text-center text-slate-400">
-          <strong>Warning:</strong> Three incorrect attempts will trigger a
-          permanent destruction protocol.
-        </p>
+    {errorMessage && (
+      <div className="px-4 py-3 mb-6 text-sm text-red-400 bg-red-950/40 rounded-lg border border-red-900/50 flex items-center gap-3 backdrop-blur-sm">
+      <AlertTriangle className="flex-shrink-0" size={18} />
+      <span>{errorMessage}</span>
       </div>
+    )}
+
+    <form onSubmit={handleDownload} className="space-y-6">
+    <div>
+    <input
+    type="password"
+    value={pin}
+    onChange={(e) => setPin(e.target.value)}
+    placeholder="••••"
+    className="w-full px-4 py-4 text-3xl text-center tracking-[0.75em] font-mono text-cyan-400 bg-slate-950/50 border border-slate-700/50 rounded-xl focus:outline-none focus:ring-1 focus:ring-cyan-500/50 focus:border-cyan-500/50 transition-all shadow-inner"
+    disabled={status === "downloading"}
+    autoFocus
+    />
+    </div>
+
+    <button
+    type="submit"
+    disabled={status === "downloading" || pin.length < 4}
+    className="flex items-center justify-center w-full px-4 py-3.5 text-white bg-gradient-to-r from-indigo-600 to-cyan-600 rounded-xl hover:from-indigo-500 hover:to-cyan-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 font-bold tracking-widest uppercase transition-all shadow-[0_0_20px_-5px_rgba(6,182,212,0.5)] disabled:opacity-50 disabled:cursor-not-allowed"
+    >
+    {status === "downloading" ? (
+      <>
+      <Loader2 className="mr-3 animate-spin" size={20} />
+      DECRYPTING...
+      </>
+    ) : (
+      <>
+      <Download className="mr-3" size={20} />
+      INITIATE EXTRACTION
+      </>
+    )}
+    </button>
+    </form>
+
+    <div className="mt-8 pt-6 border-t border-slate-800/50">
+    <p className="text-[11px] text-center text-slate-500 uppercase tracking-widest font-bold flex flex-col gap-1 items-center">
+    <AlertTriangle size={14} className="text-amber-500/70 mb-1" />
+    <span>3 Failed Attempts triggers</span>
+    <span className="text-red-400/80">Permanent Asset Purge</span>
+    </p>
+    </div>
+    </div>
     </div>
   );
 };

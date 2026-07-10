@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState, useRef } from 'react';
 import { SessionContext } from '../context/AuthContext';
-import { LogOut, FileText, Loader2, FilePlus, Trash2, Key } from 'lucide-react';
+import { LogOut, FileText, Loader2, FilePlus, Trash2, Key, Shield, Share2 } from 'lucide-react';
 import networkClient from '../api/axios';
 
 const Dashboard = () => {
@@ -26,7 +26,7 @@ const Dashboard = () => {
 
   const handleFileSelect = async (e) => {
     if (pin.length < 4) {
-      alert('Please enter a PIN of at least 4 characters before uploading.');
+      alert('A cryptographic PIN of at least 4 characters is required.');
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
@@ -35,7 +35,7 @@ const Dashboard = () => {
     if (selectedFiles.length === 0) return;
 
     if (selectedFiles.length > 10) {
-      alert('You can only upload up to 10 files at a time.');
+      alert('Batch limit exceeded. Max 10 assets per upload cycle.');
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
@@ -58,7 +58,7 @@ const Dashboard = () => {
       await fetchFiles();
     } catch (error) {
       console.error('Upload failed:', error);
-      alert(error.response?.data?.fault || 'Failed to upload files. Please check the server logs.');
+      alert(error.response?.data?.fault || 'Encryption failed. Check network logs.');
     } finally {
       setIsUploading(false);
       setUploadCount(0);
@@ -70,71 +70,82 @@ const Dashboard = () => {
     try {
       const response = await networkClient.post('/assets/ticket/generate', {
         asset_id: assetId,
-        valid_hours: 24 // Ticket expires in 24 hours
+        valid_hours: 24
       });
 
       const shareUrl = `${window.location.origin}/ticket/${response.data.ticket_id}`;
-
-      // Copy to clipboard
       await navigator.clipboard.writeText(shareUrl);
-      alert('Secure Ticket Generated! The link has been copied to your clipboard.');
-
+      alert('Secure distribution link copied to clipboard. (Expires in 24h)');
     } catch (error) {
       console.error('Ticket generation failed:', error);
-      alert('Failed to generate sharing ticket.');
+      alert('Failed to mint secure ticket.');
     }
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Are you sure you want to permanently delete this file?')) return;
+    if (!window.confirm('WARNING: This will permanently purge the asset from the enclave. Proceed?')) return;
 
     try {
       await networkClient.delete(`/assets/remove/${id}`);
       await fetchFiles();
     } catch (error) {
       console.error('Delete failed:', error);
-      alert('Failed to delete the file.');
+      alert('Asset purge failed.');
     }
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-screen bg-slate-50">
-    <header className="flex items-center justify-between px-8 py-5 bg-white border-b border-slate-200">
-    <div className="flex items-center space-x-3 text-indigo-700">
-    <FileText size={24} className="text-indigo-600" />
-    <h1 className="text-xl font-bold tracking-tight">SecureDrop</h1>
+    // Global dark slate background inherited from App.jsx, applied here for safety
+    <div className="flex-1 flex flex-col min-h-screen bg-slate-950 text-slate-200 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-slate-950 relative overflow-hidden">
+
+    {/* Top Navigation Bar */}
+    <header className="relative z-20 flex items-center justify-between px-8 py-5 bg-slate-900/50 backdrop-blur-md border-b border-slate-800/50">
+    <div className="flex items-center space-x-3 text-cyan-400">
+    <Shield size={24} className="drop-shadow-[0_0_8px_rgba(34,211,238,0.5)]" />
+    <h1 className="text-xl font-bold tracking-widest uppercase">
+    Secure<span className="text-indigo-400">Enclave</span>
+    </h1>
     </div>
     <button
     onClick={destroySession}
-    className="flex items-center px-4 py-2 space-x-2 text-sm font-medium transition-colors rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+    className="flex items-center px-4 py-2 space-x-2 text-sm font-semibold tracking-wide uppercase transition-all rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-950/30 border border-transparent hover:border-red-900/50"
     >
     <LogOut size={16} />
-    <span>Log Out</span>
+    <span>Terminate</span>
     </button>
     </header>
 
-    <main className="w-full max-w-5xl p-8 mx-auto mt-6">
-    <section className="p-8 mb-8 bg-white border shadow-sm rounded-xl border-slate-200">
-    <h2 className="mb-2 text-2xl font-semibold tracking-tight text-slate-800">
-    Secure Upload
-    </h2>
-    <p className="mb-6 text-slate-500">Set a one-time PIN and select files to encrypt and upload.</p>
+    {/* Main Content Area */}
+    <main className="relative z-10 w-full max-w-6xl p-8 mx-auto mt-6">
 
-    <div className="flex items-end space-x-4">
-    <div className="flex-1 max-w-xs">
-    <label className="block mb-2 text-sm font-medium text-slate-700">
-    Unlock PIN (Min 4 chars)
+    {/* Ingestion Panel */}
+    <section className="p-8 mb-10 bg-slate-900/40 backdrop-blur-xl border border-slate-700/50 shadow-[0_0_40px_-15px_rgba(99,102,241,0.2)] rounded-2xl relative overflow-hidden">
+    {/* Decorative glow inside the upload box */}
+    <div className="absolute -top-24 -right-24 w-64 h-64 bg-indigo-500/10 rounded-full blur-[80px]"></div>
+
+    <h2 className="mb-2 text-2xl font-bold tracking-tight text-white flex items-center gap-3">
+    <FilePlus className="text-cyan-400" />
+    Asset Ingestion
+    </h2>
+    <p className="mb-8 text-slate-400 text-sm tracking-wide">
+    Assign a cryptographic PIN prior to payload upload. Max 10 assets per batch.
+    </p>
+
+    <div className="flex flex-col md:flex-row md:items-end gap-6">
+    <div className="flex-1 max-w-sm">
+    <label className="block mb-2 text-[11px] font-bold tracking-widest text-slate-400 uppercase">
+    Encryption PIN (Min 4 chars)
     </label>
     <div className="relative">
-    <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
-    <Key size={16} className="text-slate-400" />
+    <div className="absolute inset-y-0 left-0 flex items-center pl-4 pointer-events-none">
+    <Key size={16} className="text-slate-500" />
     </div>
     <input
     type="password"
     value={pin}
     onChange={(e) => setPin(e.target.value)}
-    placeholder="e.g. 8492"
-    className="w-full py-2.5 pl-10 pr-4 text-sm border rounded-md border-slate-300 focus:ring-2 focus:ring-indigo-600 focus:border-transparent outline-none"
+    placeholder="••••"
+    className="w-full py-3 pl-12 pr-4 text-lg tracking-[0.5em] font-mono text-cyan-400 bg-slate-950/80 border border-slate-700/50 rounded-xl focus:ring-1 focus:ring-cyan-500/50 focus:border-cyan-500/50 outline-none transition-all shadow-inner"
     disabled={isUploading}
     />
     </div>
@@ -151,57 +162,69 @@ const Dashboard = () => {
     <button
     onClick={() => fileInputRef.current?.click()}
     disabled={isUploading || pin.length < 4}
-    className="flex items-center px-6 py-2.5 space-x-3 text-white transition-all bg-indigo-600 rounded-md shadow-sm hover:bg-indigo-700 focus:ring-4 focus:ring-indigo-100 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+    className="flex items-center justify-center px-8 py-3.5 space-x-3 text-white transition-all bg-gradient-to-r from-indigo-600 to-cyan-600 rounded-xl shadow-[0_0_20px_-5px_rgba(6,182,212,0.4)] hover:from-indigo-500 hover:to-cyan-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 font-bold tracking-wide disabled:opacity-50 disabled:cursor-not-allowed md:w-auto w-full"
     >
     {isUploading ? <Loader2 className="animate-spin" size={20} /> : <FilePlus size={20} />}
-    <span>{isUploading ? `Encrypting ${uploadCount}...` : 'Select & Upload'}</span>
+    <span>{isUploading ? `ENCRYPTING (${uploadCount})...` : 'SELECT & ENCRYPT'}</span>
     </button>
     </div>
     </section>
 
+    {/* Asset Grid */}
     <section>
-    <h3 className="mb-5 text-sm font-semibold tracking-wider uppercase text-slate-500">
-    Your Secured Assets ({files.length})
+    <div className="flex items-center justify-between mb-6">
+    <h3 className="text-xs font-bold tracking-widest uppercase text-slate-500 flex items-center gap-2">
+    <div className="w-2 h-2 rounded-full bg-cyan-500 animate-pulse"></div>
+    Secured Vault Assets ({files.length})
     </h3>
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+    </div>
+
+    <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
     {files.length === 0 ? (
-      <p className="text-sm text-slate-400">No files uploaded yet.</p>
+      <div className="col-span-full p-12 text-center border border-dashed border-slate-700/50 rounded-2xl bg-slate-900/20">
+      <p className="text-slate-500 font-medium tracking-wide">Vault is currently empty. Initialize upload above.</p>
+      </div>
     ) : (
       files.map((file) => (
-        <article key={file.id} className="relative flex items-start p-5 pr-12 space-x-4 transition-colors bg-white border rounded-lg border-slate-200 hover:border-indigo-300 group">
-        <div className="p-2.5 text-indigo-600 bg-indigo-50 rounded-md">
-        <FileText size={20} />
-        </div>
-        <div className="flex-1 min-w-0">
-        <p className="font-medium truncate text-slate-800" title={file.original_filename}>
-        {file.original_filename}
-        </p>
-        <div className="flex items-center mt-1 space-x-2 text-xs text-slate-500">
-        <span className="inline-flex items-center px-2 py-0.5 rounded text-emerald-700 bg-emerald-50 font-medium">
-        PIN Protected
-        </span>
-        <span>{new Date(file.uploaded_at).toLocaleDateString()}</span>
-        </div>
+        <article key={file.id} className="relative flex flex-col p-5 transition-all bg-slate-900/60 border rounded-xl border-slate-700/50 hover:border-cyan-500/50 hover:shadow-[0_0_25px_-10px_rgba(34,211,238,0.2)] group backdrop-blur-sm">
 
-        {/* Share Link Data & Ticket Button */}
-        <div className="mt-3 flex items-center justify-between text-xs text-slate-400">
-        <div>ID: <span className="font-mono">{file.id.split('-')[0]}...</span></div>
-        <button
-        onClick={() => handleGenerateTicket(file.id)}
-        className="text-emerald-600 hover:text-emerald-800 font-medium px-2 py-1 bg-emerald-50 rounded-md transition-colors"
-        >
-        Copy Ticket Link
-        </button>
-        </div>
+        <div className="flex items-start justify-between mb-4">
+        <div className="p-3 text-cyan-400 bg-slate-800/80 rounded-lg shadow-inner border border-slate-700/50">
+        <FileText size={20} />
         </div>
 
         <button
         onClick={() => handleDelete(file.id)}
-        className="absolute p-2 transition-all rounded-md opacity-0 right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-red-600 hover:bg-red-50 group-hover:opacity-100"
-        title="Destroy File"
+        className="p-2 transition-all rounded-md text-slate-600 hover:text-red-400 hover:bg-red-950/50 opacity-0 group-hover:opacity-100"
+        title="Purge Asset"
         >
         <Trash2 size={18} />
         </button>
+        </div>
+
+        <div className="flex-1">
+        <p className="font-semibold truncate text-slate-200 mb-1" title={file.original_filename}>
+        {file.original_filename}
+        </p>
+        <div className="flex items-center space-x-2 text-[10px] uppercase tracking-widest text-slate-500 font-bold mb-4">
+        <span className="text-indigo-400">AES-256</span>
+        <span>•</span>
+        <span>{new Date(file.uploaded_at).toLocaleDateString()}</span>
+        </div>
+        </div>
+
+        <div className="pt-4 mt-auto border-t border-slate-800/50 flex items-center justify-between">
+        <div className="text-[10px] font-mono text-slate-600 uppercase tracking-widest">
+        ID: {file.id.split('-')[0]}
+        </div>
+        <button
+        onClick={() => handleGenerateTicket(file.id)}
+        className="flex items-center gap-1.5 text-xs font-bold text-cyan-400 hover:text-cyan-300 transition-colors px-3 py-1.5 bg-cyan-950/30 rounded-lg border border-cyan-900/50 hover:bg-cyan-900/40"
+        >
+        <Share2 size={14} />
+        MINT TICKET
+        </button>
+        </div>
         </article>
       ))
     )}
