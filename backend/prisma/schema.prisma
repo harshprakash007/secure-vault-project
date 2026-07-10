@@ -8,12 +8,24 @@ generator client {
 }
 
 model Account {
-  id              String          @id @default(uuid())
-  email_address   String          @unique
-  credential_hash String
-  registered_at   DateTime        @default(now())
-  mfa_challenges  AuthChallenge[]
-  vault_assets    VaultAsset[]
+  id                 String          @id @default(uuid())
+  email_address      String          @unique
+  credential_hash    String
+
+  // --- New Email Verification Fields ---
+  is_verified        Boolean         @default(false)
+  verification_token String?         @unique
+  token_expires_at   DateTime?
+  // -------------------------------------
+
+  // --- New OAuth Fields ---
+  auth_provider      String          @default("local") // "local" or "google"
+  provider_id        String?         @unique           // Google's unique ID
+  // ------------------------
+
+  registered_at      DateTime        @default(now())
+  mfa_challenges     AuthChallenge[]
+  vault_assets       VaultAsset[]
 }
 
 model AuthChallenge {

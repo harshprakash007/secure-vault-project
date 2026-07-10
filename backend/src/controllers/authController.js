@@ -1,7 +1,13 @@
 const hashingProvider = require('bcryptjs');
 const jwtProvider = require('jsonwebtoken');
+const crypto = require('crypto');
 const dbClient = require('../config/db');
 const { mintSessionToken, mintRenewalToken, generateVerificationCode, secureHashPayload } = require('../utils/tokenUtils');
+const { sendVerificationEmail } = require('../utils/mailer');
+
+// NEW: Initialize Passport for Google OAuth
+const passport = require('passport');
+require('../config/passport');
 
 const sessionCookieConfig = {
     httpOnly: true,
@@ -21,13 +27,61 @@ exports.provisionAccount = async (req, res) => {
 
         const credential_hash = await secureHashPayload(secretKey);
 
-        await dbClient.account.create({
-            data: { email_address: identityClaim, credential_hash }
+        // 1. Generate Email Verification Token & Expiration
+        const verificationToken = crypto.randomBytes(32).toString('hex');
+        const tokenExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // Valid for 24 hours
+
+        // 2. Provision the account with verification fields
+        const newAccount = await dbClient.account.create({
+            data: {
+                email_address: identityClaim,
+                credential_hash,
+                is_verified: false,
+                verification_token: verificationToken,
+                token_expires_at: tokenExpiresAt,
+                auth_provider: 'local' // Explicitly mark as local password auth
+            }
         });
 
-        res.status(201).json({ status: 'Account provisioned successfully' });
+        // 3. Dispatch the verification email
+        await sendVerificationEmail(newAccount.email_address, verificationToken);
+
+        res.status(201).json({ status: 'Account provisioned successfully. Please check your email to verify your identity.' });
     } catch (systemFault) {
+        console.error('Provisioning error:', systemFault);
         res.status(500).json({ fault: 'Internal provider error during provisioning' });
+    }
+};
+
+exports.verifyEmail = async (req, res) => {
+    try {
+        const { token } = req.params;
+
+        const accountRecord = await dbClient.account.findUnique({
+            where: { verification_token: token }
+        });
+
+        if (!accountRecord) {
+            return res.status(400).json({ fault: 'State mismatch: Invalid or expired verification token.' });
+        }
+
+        if (new Date() > accountRecord.token_expires_at) {
+            return res.status(403).json({ fault: 'Verification validity window expired. Please request a new link.' });
+        }
+
+        await dbClient.account.update({
+            where: { id: accountRecord.id },
+            data: {
+                is_verified: true,
+                verification_token: null,
+                token_expires_at: null
+            }
+        });
+
+        res.status(200).json({ status: 'Identity claim verified successfully. You may now initiate a session.' });
+    } catch (systemFault) {
+        console.error('Verification error:', systemFault);
+        res.status(500).json({ fault: 'Internal provider error during verification' });
     }
 };
 
@@ -37,6 +91,15 @@ exports.initiateSession = async (req, res) => {
         const accountRecord = await dbClient.account.findUnique({ where: { email_address: identityClaim } });
 
         if (!accountRecord) return res.status(401).json({ fault: 'Identity verification failed' });
+
+        // Block local logins if the account was created via Google and has no password
+        if (accountRecord.auth_provider === 'google' && !accountRecord.credential_hash) {
+            return res.status(400).json({ fault: 'Please sign in using Google.' });
+        }
+
+        if (!accountRecord.is_verified) {
+            return res.status(403).json({ fault: 'Identity claim pending verification. Please check your email.' });
+        }
 
         const isCredentialValid = await hashingProvider.compare(secretKey, accountRecord.credential_hash);
         if (!isCredentialValid) return res.status(401).json({ fault: 'Identity verification failed' });
@@ -91,6 +154,28 @@ exports.finalizeSession = async (req, res) => {
     }
 };
 
+// NEW: Handle the redirect from Google, mint tokens, and redirect to frontend
+exports.googleCallback = (req, res) => {
+    try {
+        // req.user contains the account object passed from the Passport strategy
+        const accountRecord = req.user;
+
+        // Mint the exact same tokens you use for password logins
+        const primaryToken = mintSessionToken(accountRecord.id);
+        const renewalToken = mintRenewalToken(accountRecord.id);
+
+        // Set the cookies securely
+        res.cookie('sid_primary', primaryToken, { ...sessionCookieConfig, maxAge: 15 * 60 * 1000 });
+        res.cookie('sid_renewal', renewalToken, { ...sessionCookieConfig, maxAge: 7 * 24 * 60 * 60 * 1000 });
+
+        // Redirect back to your React app's dashboard
+        res.redirect(`${process.env.FRONTEND_URL}/workspace`);
+    } catch (systemFault) {
+        console.error('OAuth Callback Error:', systemFault);
+        res.redirect(`${process.env.FRONTEND_URL}/login?error=oauth_failed`);
+    }
+};
+
 exports.renewSession = async (req, res) => {
     const { sid_renewal } = req.cookies;
     if (!sid_renewal) return res.status(401).json({ fault: 'Renewal state missing' });
@@ -114,14 +199,11 @@ exports.terminateSession = (req, res) => {
     res.status(200).json({ status: 'Session terminated' });
 };
 
-
-// NEW: Generate a secure, time-limited access ticket
 exports.generateAccessTicket = async (req, res) => {
     try {
         const { asset_id, recipient_identity, valid_hours } = req.body;
         const ownerId = req.sessionIdentity.sub;
 
-        // 1. Verify the user actually owns this file
         const asset = await dbClient.vaultAsset.findFirst({
             where: { id: asset_id, owner_id: ownerId }
         });
@@ -130,11 +212,9 @@ exports.generateAccessTicket = async (req, res) => {
             return res.status(404).json({ fault: 'Asset not found or access denied.' });
         }
 
-        // 2. Calculate expiration
         const hours = valid_hours || 24;
         const validUntil = new Date(Date.now() + hours * 60 * 60 * 1000);
 
-        // 3. Mint the ticket
         const ticket = await dbClient.accessTicket.create({
             data: {
                 asset_id: asset.id,
