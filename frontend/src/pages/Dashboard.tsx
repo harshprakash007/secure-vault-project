@@ -1,19 +1,25 @@
-import { useContext, useEffect, useState, useRef } from 'react';
-import { SessionContext } from '../context/AuthContext';
+import React, { useEffect, useState, useRef } from 'react';
+import { useSession } from '../context/AuthContext'; // Using our custom hook!
 import { LogOut, FileText, Loader2, FilePlus, Trash2, Key, Shield, Share2 } from 'lucide-react';
-import networkClient from '../api/axios';
+import networkClient, { VaultAsset, AssetIndexResponse, TicketGenerationResponse, ApiFault } from '../api/axios';
+import { AxiosError } from 'axios';
 
 const Dashboard = () => {
-  const { destroySession } = useContext(SessionContext);
-  const [files, setFiles] = useState([]);
-  const [isUploading, setIsUploading] = useState(false);
-  const [uploadCount, setUploadCount] = useState(0);
-  const [pin, setPin] = useState('');
-  const fileInputRef = useRef(null);
+  const { destroySession } = useSession();
+
+  // Explicitly type our state variables
+  const [files, setFiles] = useState<VaultAsset[]>([]);
+  const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [uploadCount, setUploadCount] = useState<number>(0);
+  const [pin, setPin] = useState<string>('');
+
+  // Type the ref as an HTMLInputElement
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const fetchFiles = async () => {
     try {
-      const response = await networkClient.get('/assets/index');
+      // Type the expected response from Axios
+      const response = await networkClient.get<AssetIndexResponse>('/assets/index');
       setFiles(response.data.assets);
     } catch (error) {
       console.error('Failed to fetch files:', error);
@@ -24,18 +30,20 @@ const Dashboard = () => {
     fetchFiles();
   }, []);
 
-  const handleFileSelect = async (e) => {
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (pin.length < 4) {
-      alert('A cryptographic PIN of at least 4 characters is required.');
+      alert('A PIN of at least 4 characters is required to secure your files.');
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
+
+    if (!e.target.files) return;
 
     const selectedFiles = Array.from(e.target.files);
     if (selectedFiles.length === 0) return;
 
     if (selectedFiles.length > 10) {
-      alert('Batch limit exceeded. Max 10 assets per upload cycle.');
+      alert('You can only upload a maximum of 10 files at a time.');
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
@@ -57,8 +65,9 @@ const Dashboard = () => {
       setPin('');
       await fetchFiles();
     } catch (error) {
-      console.error('Upload failed:', error);
-      alert(error.response?.data?.fault || 'Encryption failed. Check network logs.');
+      const axiosError = error as AxiosError<ApiFault>;
+      console.error('Upload failed:', axiosError);
+      alert(axiosError.response?.data?.fault || 'Upload failed. Please try again.');
     } finally {
       setIsUploading(false);
       setUploadCount(0);
@@ -66,36 +75,35 @@ const Dashboard = () => {
     }
   };
 
-  const handleGenerateTicket = async (assetId) => {
+  const handleGenerateTicket = async (assetId: string) => {
     try {
-      const response = await networkClient.post('/assets/ticket/generate', {
+      const response = await networkClient.post<TicketGenerationResponse>('/assets/ticket/generate', {
         asset_id: assetId,
         valid_hours: 24
       });
 
       const shareUrl = `${window.location.origin}/ticket/${response.data.ticket_id}`;
       await navigator.clipboard.writeText(shareUrl);
-      alert('Secure distribution link copied to clipboard. (Expires in 24h)');
+      alert('Secure download link copied to clipboard! (Expires in 24 hours)');
     } catch (error) {
-      console.error('Ticket generation failed:', error);
-      alert('Failed to mint secure ticket.');
+      console.error('Link generation failed:', error);
+      alert('Failed to create sharing link.');
     }
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm('WARNING: This will permanently purge the asset from the enclave. Proceed?')) return;
+  const handleDelete = async (id: string) => {
+    if (!window.confirm('Are you sure you want to permanently delete this file?')) return;
 
     try {
       await networkClient.delete(`/assets/remove/${id}`);
       await fetchFiles();
     } catch (error) {
       console.error('Delete failed:', error);
-      alert('Asset purge failed.');
+      alert('Failed to delete the file.');
     }
   };
 
   return (
-    // Global dark slate background inherited from App.jsx, applied here for safety
     <div className="flex-1 flex flex-col min-h-screen bg-slate-950 text-slate-200 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-slate-950 relative overflow-hidden">
 
     {/* Top Navigation Bar */}
@@ -103,7 +111,7 @@ const Dashboard = () => {
     <div className="flex items-center space-x-3 text-cyan-400">
     <Shield size={24} className="drop-shadow-[0_0_8px_rgba(34,211,238,0.5)]" />
     <h1 className="text-xl font-bold tracking-widest uppercase">
-    Secure<span className="text-indigo-400">Enclave</span>
+    Secure<span className="text-indigo-400">Vault</span>
     </h1>
     </div>
     <button
@@ -111,30 +119,30 @@ const Dashboard = () => {
     className="flex items-center px-4 py-2 space-x-2 text-sm font-semibold tracking-wide uppercase transition-all rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-950/30 border border-transparent hover:border-red-900/50"
     >
     <LogOut size={16} />
-    <span>Terminate</span>
+    <span>Sign Out</span>
     </button>
     </header>
 
     {/* Main Content Area */}
     <main className="relative z-10 w-full max-w-6xl p-8 mx-auto mt-6">
 
-    {/* Ingestion Panel */}
+    {/* Upload Panel */}
     <section className="p-8 mb-10 bg-slate-900/40 backdrop-blur-xl border border-slate-700/50 shadow-[0_0_40px_-15px_rgba(99,102,241,0.2)] rounded-2xl relative overflow-hidden">
     {/* Decorative glow inside the upload box */}
     <div className="absolute -top-24 -right-24 w-64 h-64 bg-indigo-500/10 rounded-full blur-[80px]"></div>
 
     <h2 className="mb-2 text-2xl font-bold tracking-tight text-white flex items-center gap-3">
     <FilePlus className="text-cyan-400" />
-    Asset Ingestion
+    Upload Files
     </h2>
     <p className="mb-8 text-slate-400 text-sm tracking-wide">
-    Assign a cryptographic PIN prior to payload upload. Max 10 assets per batch.
+    Create a PIN to secure your files before uploading. Max 10 files per batch.
     </p>
 
     <div className="flex flex-col md:flex-row md:items-end gap-6">
     <div className="flex-1 max-w-sm">
     <label className="block mb-2 text-[11px] font-bold tracking-widest text-slate-400 uppercase">
-    Encryption PIN (Min 4 chars)
+    Security PIN (Min 4 chars)
     </label>
     <div className="relative">
     <div className="absolute inset-y-0 left-0 flex items-center pl-4 pointer-events-none">
@@ -165,24 +173,24 @@ const Dashboard = () => {
     className="flex items-center justify-center px-8 py-3.5 space-x-3 text-white transition-all bg-gradient-to-r from-indigo-600 to-cyan-600 rounded-xl shadow-[0_0_20px_-5px_rgba(6,182,212,0.4)] hover:from-indigo-500 hover:to-cyan-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 font-bold tracking-wide disabled:opacity-50 disabled:cursor-not-allowed md:w-auto w-full"
     >
     {isUploading ? <Loader2 className="animate-spin" size={20} /> : <FilePlus size={20} />}
-    <span>{isUploading ? `ENCRYPTING (${uploadCount})...` : 'SELECT & ENCRYPT'}</span>
+    <span>{isUploading ? `UPLOADING (${uploadCount})...` : 'SELECT FILES'}</span>
     </button>
     </div>
     </section>
 
-    {/* Asset Grid */}
+    {/* File Grid */}
     <section>
     <div className="flex items-center justify-between mb-6">
     <h3 className="text-xs font-bold tracking-widest uppercase text-slate-500 flex items-center gap-2">
     <div className="w-2 h-2 rounded-full bg-cyan-500 animate-pulse"></div>
-    Secured Vault Assets ({files.length})
+    Your Files ({files.length})
     </h3>
     </div>
 
     <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
     {files.length === 0 ? (
       <div className="col-span-full p-12 text-center border border-dashed border-slate-700/50 rounded-2xl bg-slate-900/20">
-      <p className="text-slate-500 font-medium tracking-wide">Vault is currently empty. Initialize upload above.</p>
+      <p className="text-slate-500 font-medium tracking-wide">Your vault is empty. Upload a file above to get started.</p>
       </div>
     ) : (
       files.map((file) => (
@@ -196,7 +204,7 @@ const Dashboard = () => {
         <button
         onClick={() => handleDelete(file.id)}
         className="p-2 transition-all rounded-md text-slate-600 hover:text-red-400 hover:bg-red-950/50 opacity-0 group-hover:opacity-100"
-        title="Purge Asset"
+        title="Delete File"
         >
         <Trash2 size={18} />
         </button>
@@ -207,7 +215,7 @@ const Dashboard = () => {
         {file.original_filename}
         </p>
         <div className="flex items-center space-x-2 text-[10px] uppercase tracking-widest text-slate-500 font-bold mb-4">
-        <span className="text-indigo-400">AES-256</span>
+        <span className="text-indigo-400">ENCRYPTED</span>
         <span>•</span>
         <span>{new Date(file.uploaded_at).toLocaleDateString()}</span>
         </div>
@@ -222,7 +230,7 @@ const Dashboard = () => {
         className="flex items-center gap-1.5 text-xs font-bold text-cyan-400 hover:text-cyan-300 transition-colors px-3 py-1.5 bg-cyan-950/30 rounded-lg border border-cyan-900/50 hover:bg-cyan-900/40"
         >
         <Share2 size={14} />
-        MINT TICKET
+        SHARE LINK
         </button>
         </div>
         </article>

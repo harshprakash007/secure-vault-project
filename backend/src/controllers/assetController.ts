@@ -1,29 +1,57 @@
-const dbClient = require('../config/db');
-const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
-const { pipeline } = require('stream/promises');
-const bcrypt = require('bcrypt');
+import { Request, Response } from 'express';
+import dbClient from '../config/db';
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { pipeline } from 'stream/promises';
+import bcrypt from 'bcryptjs'; // Updated to match your tokenUtils import
 
-const ENCRYPTION_KEY = process.env.VAULT_MASTER_KEY;
+// Import our custom middleware interface so req.sessionIdentity is typed!
+import { AuthenticatedRequest } from '../middleware/authMiddleware';
+
+const ENCRYPTION_KEY = process.env.VAULT_MASTER_KEY as string;
 const ALGORITHM = 'aes-256-cbc';
 
-exports.ingestAsset = async (req, res) => {
+// --- Request Body Interfaces ---
+interface IngestBody {
+    pin: string;
+}
+
+interface DownloadBody {
+    pin: string;
+}
+
+interface TicketBody {
+    asset_id: string;
+    recipient_identity?: string;
+    valid_hours?: number;
+}
+
+
+export const ingestAsset = async (req: AuthenticatedRequest, res: Response): Promise<void | Response> => {
     try {
-        if (!req.files || req.files.length === 0) {
+        // Express.Multer.File[] handles array uploads
+        const files = req.files as Express.Multer.File[];
+
+        if (!files || files.length === 0) {
             return res.status(400).json({ fault: 'No asset payloads provided' });
         }
 
-        const { pin } = req.body;
+        const { pin } = req.body as IngestBody;
         if (!pin || pin.length < 4) {
             return res.status(400).json({ fault: 'A PIN of at least 4 characters is required.' });
         }
 
         const hashedPin = await bcrypt.hash(pin, 10);
+
+        if (!req.sessionIdentity || !req.sessionIdentity.sub) {
+            return res.status(401).json({ fault: 'Unauthorized context' });
+        }
+
         const ownerId = req.sessionIdentity.sub;
         const ingestedAssets = [];
 
-        for (const file of req.files) {
+        for (const file of files) {
             const originalFilename = file.originalname;
             const tempPath = file.path;
 
@@ -58,8 +86,9 @@ exports.ingestAsset = async (req, res) => {
         });
     } catch (systemFault) {
         console.error(systemFault);
-        if (req.files) {
-            req.files.forEach(file => {
+        const files = req.files as Express.Multer.File[];
+        if (files) {
+            files.forEach(file => {
                 if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
             });
         }
@@ -67,8 +96,12 @@ exports.ingestAsset = async (req, res) => {
     }
 };
 
-exports.listAssets = async (req, res) => {
+export const listAssets = async (req: AuthenticatedRequest, res: Response): Promise<void | Response> => {
     try {
+        if (!req.sessionIdentity || !req.sessionIdentity.sub) {
+            return res.status(401).json({ fault: 'Unauthorized context' });
+        }
+
         const ownerId = req.sessionIdentity.sub;
         const assets = await dbClient.vaultAsset.findMany({
             where: { owner_id: ownerId },
@@ -80,9 +113,14 @@ exports.listAssets = async (req, res) => {
     }
 };
 
-exports.removeAsset = async (req, res) => {
+export const removeAsset = async (req: AuthenticatedRequest, res: Response): Promise<void | Response> => {
     try {
         const { id } = req.params;
+
+        if (!req.sessionIdentity || !req.sessionIdentity.sub) {
+            return res.status(401).json({ fault: 'Unauthorized context' });
+        }
+
         const ownerId = req.sessionIdentity.sub;
 
         const fileRecord = await dbClient.vaultAsset.findFirst({
@@ -106,10 +144,10 @@ exports.removeAsset = async (req, res) => {
     }
 };
 
-exports.downloadAsset = async (req, res) => {
+export const downloadAsset = async (req: Request, res: Response): Promise<void | Response> => {
     try {
         const { id } = req.params;
-        const { pin } = req.body;
+        const { pin } = req.body as DownloadBody;
 
         if (!pin) {
             return res.status(400).json({ fault: 'PIN is required to access this file.' });
@@ -192,9 +230,14 @@ exports.downloadAsset = async (req, res) => {
     }
 };
 
-exports.generateAccessTicket = async (req, res) => {
+export const generateAccessTicket = async (req: AuthenticatedRequest, res: Response): Promise<void | Response> => {
     try {
-        const { asset_id, recipient_identity, valid_hours } = req.body;
+        const { asset_id, recipient_identity, valid_hours } = req.body as TicketBody;
+
+        if (!req.sessionIdentity || !req.sessionIdentity.sub) {
+            return res.status(401).json({ fault: 'Unauthorized context' });
+        }
+
         const ownerId = req.sessionIdentity.sub;
 
         const asset = await dbClient.vaultAsset.findFirst({
@@ -228,10 +271,10 @@ exports.generateAccessTicket = async (req, res) => {
     }
 };
 
-exports.downloadViaTicket = async (req, res) => {
+export const downloadViaTicket = async (req: Request, res: Response): Promise<void | Response> => {
     try {
         const { ticketId } = req.params;
-        const { pin } = req.body;
+        const { pin } = req.body as DownloadBody;
 
         if (!pin) {
             return res.status(400).json({ fault: 'PIN is required to access this file.' });

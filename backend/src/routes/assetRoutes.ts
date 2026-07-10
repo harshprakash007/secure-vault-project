@@ -1,19 +1,19 @@
-const expressRouter = require('express');
-const multer = require('multer');
-const path = require('path');
-const fs = require('fs');
+import { Router, Request } from 'express';
+import multer from 'multer';
+import path from 'path';
+import fs from 'fs';
 
 // We combine all imports into one single statement here to avoid the redeclaration error
-const {
+import {
     ingestAsset,
     listAssets,
     removeAsset,
     downloadAsset,
     generateAccessTicket,
     downloadViaTicket
-} = require('../controllers/assetController');
+} from '../controllers/assetController';
 
-const { enforceActiveSession } = require('../middleware/authMiddleware');
+import { enforceActiveSession } from '../middleware/authMiddleware';
 
 const tempDir = path.join(__dirname, '../../temp');
 const uploadDir = path.join(__dirname, '../../uploads');
@@ -22,17 +22,17 @@ if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir);
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir);
 
 const storageEngine = multer.diskStorage({
-    destination: (req, file, cb) => {
+    destination: (req: Request, file: Express.Multer.File, cb: (error: Error | null, destination: string) => void) => {
         cb(null, tempDir);
     },
-    filename: (req, file, cb) => {
+    filename: (req: Request, file: Express.Multer.File, cb: (error: Error | null, filename: string) => void) => {
         const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
         cb(null, 'raw-' + uniqueSuffix + path.extname(file.originalname));
     }
 });
 
 const uploadMiddleware = multer({ storage: storageEngine });
-const assetRouter = expressRouter.Router();
+const assetRouter: Router = Router();
 
 // === PUBLIC ROUTES ===
 // Anyone with the URL can hit these routes to submit the PIN and start the download
@@ -55,4 +55,4 @@ assetRouter.delete('/remove/:id', removeAsset);
 // Generate a sharing ticket for a file
 assetRouter.post('/ticket/generate', generateAccessTicket);
 
-module.exports = assetRouter;
+export default assetRouter;

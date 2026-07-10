@@ -1,15 +1,20 @@
-const passport = require('passport');
-const GoogleStrategy = require('passport-google-oauth20').Strategy;
-const dbClient = require('./db');
+import passport from 'passport';
+import { Strategy as GoogleStrategy, Profile, VerifyCallback } from 'passport-google-oauth20';
+import dbClient from './db';
 
 passport.use(new GoogleStrategy({
-    clientID: process.env.GOOGLE_CLIENT_ID,
-    clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+    clientID: process.env.GOOGLE_CLIENT_ID as string,
+    clientSecret: process.env.GOOGLE_CLIENT_SECRET as string,
     callbackURL: "http://localhost:5000/api/identity/google/callback" // Must match Google Cloud setup exactly
 },
-async (accessToken, refreshToken, profile, done) => {
+async (accessToken: string, refreshToken: string, profile: Profile, done: VerifyCallback) => {
     try {
-        const email = profile.emails[0].value;
+        // Safely extract the email; Google profile types define emails as potentially undefined
+        const email = profile.emails?.[0]?.value;
+
+        if (!email) {
+            return done(new Error("No email found in Google profile"), false);
+        }
 
         // 1. Check if user already exists
         let account = await dbClient.account.findUnique({
@@ -39,9 +44,10 @@ async (accessToken, refreshToken, profile, done) => {
         // Pass the account object to the next step (our controller)
         return done(null, account);
     } catch (error) {
-        return done(error, null);
+        // Passport's done callback expects an error or null as the first argument
+        return done(error as Error, false);
     }
 }
 ));
 
-module.exports = passport;
+export default passport;

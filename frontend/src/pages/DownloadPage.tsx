@@ -1,4 +1,4 @@
-import { useState } from "react";
+import React, { useState } from "react";
 import { useParams } from "react-router-dom";
 import {
   Lock,
@@ -10,13 +10,16 @@ import {
 } from "lucide-react";
 import networkClient from "../api/axios";
 
-const DownloadPage = () => {
-  const { id, ticketId } = useParams();
-  const [pin, setPin] = useState("");
-  const [status, setStatus] = useState("idle");
-  const [errorMessage, setErrorMessage] = useState("");
+// Define the shape of our status state
+type DownloadStatus = "idle" | "downloading" | "success" | "destroyed" | "error";
 
-  const handleDownload = async (e) => {
+const DownloadPage: React.FC = () => {
+  const { id, ticketId } = useParams<{ id: string; ticketId: string }>();
+  const [pin, setPin] = useState<string>("");
+  const [status, setStatus] = useState<DownloadStatus>("idle");
+  const [errorMessage, setErrorMessage] = useState<string>("");
+
+  const handleDownload = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
     if (pin.length < 4) {
@@ -63,27 +66,27 @@ const DownloadPage = () => {
       window.URL.revokeObjectURL(blobUrl);
 
       setStatus("success");
-    } catch (error) {
+    } catch (error: any) {
       if (error.response && error.response.data instanceof Blob) {
         const textError = await error.response.data.text();
         const jsonError = JSON.parse(textError);
 
         if (error.response.status === 401) {
           setStatus("error");
-          setErrorMessage(jsonError.fault);
+          setErrorMessage(jsonError.fault || "Incorrect PIN.");
         } else if (
           error.response.status === 403 ||
           error.response.status === 404
         ) {
           setStatus("destroyed");
-          setErrorMessage(jsonError.fault);
+          setErrorMessage(jsonError.fault || "File no longer available.");
         } else {
           setStatus("error");
           setErrorMessage("An unexpected error occurred.");
         }
       } else {
         setStatus("error");
-        setErrorMessage("Network error connecting to the vault.");
+        setErrorMessage("Network error connecting to the server.");
       }
     }
   };
@@ -97,15 +100,15 @@ const DownloadPage = () => {
 
       <CheckCircle className="mx-auto mb-6 text-emerald-400 drop-shadow-[0_0_15px_rgba(52,211,153,0.5)]" size={56} />
       <h2 className="text-2xl font-bold tracking-tight text-white mb-2">
-      TRANSFER COMPLETE
+      DOWNLOAD COMPLETE
       </h2>
       <p className="text-slate-400 font-medium tracking-wide">
-      Payload decrypted and transferred to local storage.
+      The file has been successfully decrypted and downloaded.
       </p>
       <div className="p-4 mt-8 text-xs font-bold tracking-widest text-emerald-400 uppercase bg-emerald-950/40 border border-emerald-900/50 rounded-xl shadow-inner">
       <span className="flex items-center justify-center gap-2">
       <CheckCircle size={14} />
-      Host Payload Purged
+      File Deleted from Server
       </span>
       </div>
       </div>
@@ -147,10 +150,10 @@ const DownloadPage = () => {
     <Lock size={24} className="text-white" />
     </div>
     <h1 className="text-2xl font-bold tracking-tight text-white uppercase">
-    SECURE<span className="text-cyan-400">DELIVERY</span>
+    SECURE<span className="text-cyan-400">DOWNLOAD</span>
     </h1>
     <p className="mt-2 text-sm text-slate-400 font-medium tracking-wide">
-    Encrypted payload awaiting extraction. Enter cryptographic PIN.
+    This file is encrypted. Please enter the PIN to unlock it.
     </p>
     </div>
 
@@ -187,7 +190,7 @@ const DownloadPage = () => {
     ) : (
       <>
       <Download className="mr-3" size={20} />
-      INITIATE EXTRACTION
+      DOWNLOAD FILE
       </>
     )}
     </button>
@@ -196,8 +199,8 @@ const DownloadPage = () => {
     <div className="mt-8 pt-6 border-t border-slate-800/50">
     <p className="text-[11px] text-center text-slate-500 uppercase tracking-widest font-bold flex flex-col gap-1 items-center">
     <AlertTriangle size={14} className="text-amber-500/70 mb-1" />
-    <span>3 Failed Attempts triggers</span>
-    <span className="text-red-400/80">Permanent Asset Purge</span>
+    <span>3 Incorrect attempts will result in</span>
+    <span className="text-red-400/80">Permanent File Deletion</span>
     </p>
     </div>
     </div>

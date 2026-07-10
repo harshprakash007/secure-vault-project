@@ -1,20 +1,26 @@
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import networkClient from '../api/axios';
+import { AxiosError } from 'axios';
+import { ApiFault } from '../api/axios';
 
-const Register = () => {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
+const Register: React.FC = () => {
+  // Explicitly type the state as strings
+  const [email, setEmail] = useState<string>('');
+  const [password, setPassword] = useState<string>('');
+  const [error, setError] = useState<string>('');
   const navigate = useNavigate();
 
-  const handleSignUp = async (e) => {
+  // Type the form event
+  const handleSignUp = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     try {
       await networkClient.post('/identity/provision', { identityClaim: email, secretKey: password });
       navigate('/auth/identify');
     } catch (err) {
-      setError(err.response?.data?.fault || 'Registration failed. Please try again.');
+      // Type-cast the error to AxiosError
+      const axiosError = err as AxiosError<ApiFault>;
+      setError(axiosError.response?.data?.fault || 'Registration failed. Please try again.');
     }
   };
 
@@ -31,13 +37,13 @@ const Register = () => {
 
     <div className="mb-8 text-center">
     <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 mb-5 shadow-[0_0_20px_rgba(6,182,212,0.4)]">
-    {/* Node / Server SVG icon */}
+    {/* User-Plus SVG icon */}
     <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z"></path>
     </svg>
     </div>
-    <h2 className="text-3xl font-bold tracking-tight text-white">PROVISION<span className="text-cyan-400">NODE</span></h2>
-    <p className="text-sm text-slate-400 mt-2 font-medium tracking-wide">Register your identity claim</p>
+    <h2 className="text-3xl font-bold tracking-tight text-white">CREATE<span className="text-cyan-400">ACCOUNT</span></h2>
+    <p className="text-sm text-slate-400 mt-2 font-medium tracking-wide">Register to secure your files</p>
     </div>
 
     {error && (
@@ -49,10 +55,10 @@ const Register = () => {
 
     <form onSubmit={handleSignUp} className="space-y-5">
     <div>
-    <label className="block text-[11px] font-bold tracking-widest text-slate-400 uppercase mb-2">Identity Claim (Email)</label>
+    <label className="block text-[11px] font-bold tracking-widest text-slate-400 uppercase mb-2">Email Address</label>
     <input
     type="email"
-    placeholder="user@domain.com"
+    placeholder="name@example.com"
     className="w-full px-4 py-3 bg-slate-950/50 border border-slate-700/50 rounded-xl text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/50 transition-all shadow-inner"
     value={email}
     onChange={(e) => setEmail(e.target.value)}
@@ -60,7 +66,7 @@ const Register = () => {
     />
     </div>
     <div>
-    <label className="block text-[11px] font-bold tracking-widest text-slate-400 uppercase mb-2">Passkey</label>
+    <label className="block text-[11px] font-bold tracking-widest text-slate-400 uppercase mb-2">Password</label>
     <input
     type="password"
     placeholder="••••••••"
@@ -74,12 +80,12 @@ const Register = () => {
     type="submit"
     className="w-full px-4 py-3.5 mt-6 text-white bg-gradient-to-r from-indigo-600 to-cyan-600 rounded-xl hover:from-indigo-500 hover:to-cyan-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 font-semibold tracking-wide transition-all shadow-[0_0_20px_-5px_rgba(6,182,212,0.5)]"
     >
-    REGISTER NODE
+    SIGN UP
     </button>
     </form>
 
     <div className="mt-8 text-sm text-center text-slate-500">
-    Already registered? <Link to="/auth/identify" className="text-cyan-400 hover:text-cyan-300 hover:underline font-semibold transition-colors">Initialize Session</Link>
+    Already have an account? <Link to="/auth/identify" className="text-cyan-400 hover:text-cyan-300 hover:underline font-semibold transition-colors">Sign In</Link>
     </div>
     </div>
     </div>

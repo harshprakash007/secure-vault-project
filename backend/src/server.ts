@@ -1,15 +1,17 @@
-const express = require('express');
-const configureSecurityHeaders = require('helmet');
-const configureCors = require('cors');
-const parseCookies = require('cookie-parser');
-const createRateLimiter = require('express-rate-limit');
-const runtimeConfig = require('dotenv');
-const identityRoutes = require('./routes/authRoutes');
-const assetRoutes = require('./routes/assetRoutes');
+import express, { Application } from 'express';
+import configureSecurityHeaders from 'helmet';
+import configureCors from 'cors';
+import parseCookies from 'cookie-parser';
+import createRateLimiter from 'express-rate-limit';
+import runtimeConfig from 'dotenv';
+
+// These will likely show red underlines until you migrate the route files to .ts
+import identityRoutes from './routes/authRoutes';
+import assetRoutes from './routes/assetRoutes';
 
 runtimeConfig.config();
 
-const vaultService = express();
+const vaultService: Application = express();
 
 vaultService.use(configureSecurityHeaders());
 vaultService.use(configureCors({
@@ -21,7 +23,7 @@ vaultService.use(express.json());
 vaultService.use(parseCookies());
 
 const trafficLimiter = createRateLimiter({
-    windowMs: 15 * 60 * 1000,
+    windowMs: 15 * 60 * 1000, // 15 minutes
     max: 150,
     standardHeaders: true,
     legacyHeaders: false,
@@ -32,7 +34,9 @@ vaultService.use('/api/', trafficLimiter);
 vaultService.use('/api/identity', identityRoutes);
 vaultService.use('/api/assets', assetRoutes);
 
-const SERVICE_PORT = process.env.SERVICE_PORT || 5000;
+// Assert the environment variable as a string and parse it to a number
+const SERVICE_PORT: number = parseInt(process.env.SERVICE_PORT as string, 10) || 5000;
+
 vaultService.listen(SERVICE_PORT, () => {
     console.info(`[System] Vault service active on network port ${SERVICE_PORT}`);
 });

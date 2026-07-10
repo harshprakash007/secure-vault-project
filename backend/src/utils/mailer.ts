@@ -1,19 +1,19 @@
-const nodemailer = require('nodemailer');
+import nodemailer, { Transporter } from 'nodemailer';
 
 // Configure the SMTP transporter
-const transporter = nodemailer.createTransport({
-    host: process.env.EMAIL_HOST,
-    port: process.env.EMAIL_PORT,
-    secure: false, // true for port 465, false for 587
-    auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASS,
-    },
+const transporter: Transporter = nodemailer.createTransport({
+    host: process.env.EMAIL_HOST as string,
+    port: parseInt(process.env.EMAIL_PORT as string, 10),
+                                                            secure: false, // true for port 465, false for 587
+                                                            auth: {
+                                                                user: process.env.EMAIL_USER as string,
+                                                                pass: process.env.EMAIL_PASS as string,
+                                                            },
 });
 
 // Function to send the verification email
-exports.sendVerificationEmail = async (recipientEmail, token) => {
-    // This points to the React route we will create
+export const sendVerificationEmail = async (recipientEmail: string, token: string): Promise<void> => {
+    // This points to the React route
     const verifyUrl = `${process.env.FRONTEND_URL}/verify/${token}`;
 
     await transporter.sendMail({

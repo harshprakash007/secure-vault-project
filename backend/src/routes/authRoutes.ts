@@ -1,17 +1,17 @@
-const expressRouter = require('express');
-const passport = require('passport'); // Added for Google OAuth middleware
+import { Router } from 'express';
+import passport from 'passport';
 
-const {
+import {
     provisionAccount,
     verifyEmail,
     initiateSession,
     finalizeSession,
     renewSession,
     terminateSession,
-    googleCallback // Added the new OAuth callback controller
-} = require('../controllers/authController');
+    googleCallback
+} from '../controllers/authController';
 
-const identityRouter = expressRouter.Router();
+const identityRouter: Router = Router();
 
 // --- Local Identity & Verification ---
 identityRouter.post('/provision', provisionAccount);
@@ -31,10 +31,11 @@ identityRouter.get('/google', passport.authenticate('google', {
 // 2. Google redirects here with the user's profile data
 identityRouter.get('/google/callback',
                    passport.authenticate('google', {
+                       // process.env values are string | undefined, which works fine in template literals
                        failureRedirect: `${process.env.FRONTEND_URL}/login?error=oauth_failed`,
                        session: false
                    }),
                    googleCallback
 );
 
-module.exports = identityRouter;
+export default identityRouter;

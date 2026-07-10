@@ -1,15 +1,18 @@
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import axios, { AxiosError } from 'axios';
 import { Loader2, CheckCircle, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { ApiFault } from '../api/axios'; // Reuse our error interface
 
-export default function VerifyEmail() {
-    const { token } = useParams();
+// Define the shape of our status type
+type VerificationStatus = 'loading' | 'success' | 'error';
+
+const VerifyEmail: React.FC = () => {
+    const { token } = useParams<{ token: string }>();
     const navigate = useNavigate();
 
-    // We'll separate the message from the visual state (loading, success, error)
-    const [statusText, setStatusText] = useState('Authenticating node claim... Please wait.');
-    const [statusType, setStatusType] = useState('loading'); // 'loading' | 'success' | 'error'
+    const [statusText, setStatusText] = useState<string>('Verifying your email... Please wait.');
+    const [statusType, setStatusType] = useState<VerificationStatus>('loading');
 
     useEffect(() => {
         const verifyAccount = async () => {
@@ -17,13 +20,14 @@ export default function VerifyEmail() {
                 const response = await axios.get(`http://localhost:5000/auth/verify/${token}`);
 
                 setStatusType('success');
-                setStatusText(response.data.status || 'Node verified successfully.');
+                setStatusText(response.data.status || 'Email verified successfully.');
 
                 // Redirect to your login route after 3 seconds
                 setTimeout(() => navigate('/auth/identify'), 3000);
             } catch (error) {
+                const axiosError = error as AxiosError<ApiFault>;
                 setStatusType('error');
-                setStatusText(error.response?.data?.fault || 'Verification sequence failed.');
+                setStatusText(axiosError.response?.data?.fault || 'Verification failed. The link may have expired.');
             }
         };
 
@@ -61,7 +65,7 @@ export default function VerifyEmail() {
         </div>
 
         <h2 className="text-2xl font-bold tracking-tight text-white uppercase mb-2">
-        NODE <span className="text-cyan-400">VERIFICATION</span>
+        EMAIL <span className="text-cyan-400">VERIFICATION</span>
         </h2>
 
         {/* Dynamic Status Text Box */}
@@ -78,10 +82,12 @@ export default function VerifyEmail() {
         {statusType === 'success' && (
             <div className="mt-8 flex items-center justify-center gap-2 text-[10px] font-bold tracking-widest text-slate-500 uppercase">
             <ShieldCheck size={14} className="text-emerald-500" />
-            <span>Redirecting to Enclave...</span>
+            <span>Redirecting to Sign In...</span>
             </div>
         )}
         </div>
         </div>
     );
-}
+};
+
+export default VerifyEmail;

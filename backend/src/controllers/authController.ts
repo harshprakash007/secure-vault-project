@@ -1,22 +1,51 @@
-const hashingProvider = require('bcryptjs');
-const jwtProvider = require('jsonwebtoken');
-const crypto = require('crypto');
-const dbClient = require('../config/db');
-const { mintSessionToken, mintRenewalToken, generateVerificationCode, secureHashPayload } = require('../utils/tokenUtils');
-const { sendVerificationEmail } = require('../utils/mailer');
-
-// NEW: Initialize Passport for Google OAuth
-const passport = require('passport');
-require('../config/passport');
+import { Request, Response } from 'express';
+import hashingProvider from 'bcryptjs';
+import jwtProvider from 'jsonwebtoken';
+import crypto from 'crypto';
+import dbClient from '../config/db';
+import { mintSessionToken, mintRenewalToken, generateVerificationCode, secureHashPayload } from '../utils/tokenUtils';
+import { sendVerificationEmail } from '../utils/mailer';
+import passport from 'passport';
+import '../config/passport';
 
 const sessionCookieConfig = {
     httpOnly: true,
     secure: process.env.RUNTIME_ENV === 'production',
-    sameSite: 'strict',
+    sameSite: 'strict' as const, // Must assert literal type for sameSite
     path: '/',
 };
 
-exports.provisionAccount = async (req, res) => {
+// --- Request Body Interfaces ---
+interface ProvisionRequest {
+    identityClaim: string;
+    secretKey: string;
+}
+
+interface InitiateRequest {
+    identityClaim: string;
+    secretKey: string;
+}
+
+interface FinalizeRequest {
+    referenceClaim: string;
+    challengeResponse: string;
+}
+
+interface TicketRequest {
+    asset_id: string;
+    recipient_identity?: string;
+    valid_hours?: number;
+}
+
+// --- Extended Request Interfaces for Middleware ---
+// We extend the base Request to include custom properties attached by our middleware
+interface AuthenticatedRequest extends Request {
+    sessionIdentity?: { sub: string };
+    user?: any; // You can replace 'any' with your actual Prisma Account type later
+}
+
+
+export const provisionAccount = async (req: Request<{}, {}, ProvisionRequest>, res: Response): Promise<void | Response> => {
     try {
         const { identityClaim, secretKey } = req.body;
         const existingRecord = await dbClient.account.findUnique({ where: { email_address: identityClaim } });
@@ -27,11 +56,9 @@ exports.provisionAccount = async (req, res) => {
 
         const credential_hash = await secureHashPayload(secretKey);
 
-        // 1. Generate Email Verification Token & Expiration
         const verificationToken = crypto.randomBytes(32).toString('hex');
-        const tokenExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // Valid for 24 hours
+        const tokenExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
-        // 2. Provision the account with verification fields
         const newAccount = await dbClient.account.create({
             data: {
                 email_address: identityClaim,
@@ -39,11 +66,10 @@ exports.provisionAccount = async (req, res) => {
                 is_verified: false,
                 verification_token: verificationToken,
                 token_expires_at: tokenExpiresAt,
-                auth_provider: 'local' // Explicitly mark as local password auth
+                auth_provider: 'local'
             }
         });
 
-        // 3. Dispatch the verification email
         await sendVerificationEmail(newAccount.email_address, verificationToken);
 
         res.status(201).json({ status: 'Account provisioned successfully. Please check your email to verify your identity.' });
@@ -53,7 +79,7 @@ exports.provisionAccount = async (req, res) => {
     }
 };
 
-exports.verifyEmail = async (req, res) => {
+export const verifyEmail = async (req: Request, res: Response): Promise<void | Response> => {
     try {
         const { token } = req.params;
 
@@ -65,7 +91,7 @@ exports.verifyEmail = async (req, res) => {
             return res.status(400).json({ fault: 'State mismatch: Invalid or expired verification token.' });
         }
 
-        if (new Date() > accountRecord.token_expires_at) {
+        if (accountRecord.token_expires_at && new Date() > accountRecord.token_expires_at) {
             return res.status(403).json({ fault: 'Verification validity window expired. Please request a new link.' });
         }
 
@@ -85,20 +111,23 @@ exports.verifyEmail = async (req, res) => {
     }
 };
 
-exports.initiateSession = async (req, res) => {
+export const initiateSession = async (req: Request<{}, {}, InitiateRequest>, res: Response): Promise<void | Response> => {
     try {
         const { identityClaim, secretKey } = req.body;
         const accountRecord = await dbClient.account.findUnique({ where: { email_address: identityClaim } });
 
         if (!accountRecord) return res.status(401).json({ fault: 'Identity verification failed' });
 
-        // Block local logins if the account was created via Google and has no password
         if (accountRecord.auth_provider === 'google' && !accountRecord.credential_hash) {
             return res.status(400).json({ fault: 'Please sign in using Google.' });
         }
 
         if (!accountRecord.is_verified) {
             return res.status(403).json({ fault: 'Identity claim pending verification. Please check your email.' });
+        }
+
+        if (!accountRecord.credential_hash) {
+            return res.status(400).json({ fault: 'Invalid credential configuration.' });
         }
 
         const isCredentialValid = await hashingProvider.compare(secretKey, accountRecord.credential_hash);
@@ -120,7 +149,7 @@ exports.initiateSession = async (req, res) => {
     }
 };
 
-exports.finalizeSession = async (req, res) => {
+export const finalizeSession = async (req: Request<{}, {}, FinalizeRequest>, res: Response): Promise<void | Response> => {
     try {
         const { referenceClaim, challengeResponse } = req.body;
 
@@ -154,21 +183,20 @@ exports.finalizeSession = async (req, res) => {
     }
 };
 
-// NEW: Handle the redirect from Google, mint tokens, and redirect to frontend
-exports.googleCallback = (req, res) => {
+export const googleCallback = (req: AuthenticatedRequest, res: Response): void => {
     try {
-        // req.user contains the account object passed from the Passport strategy
         const accountRecord = req.user;
+        if (!accountRecord || !accountRecord.id) {
+            res.redirect(`${process.env.FRONTEND_URL}/login?error=oauth_failed`);
+            return;
+        }
 
-        // Mint the exact same tokens you use for password logins
         const primaryToken = mintSessionToken(accountRecord.id);
         const renewalToken = mintRenewalToken(accountRecord.id);
 
-        // Set the cookies securely
         res.cookie('sid_primary', primaryToken, { ...sessionCookieConfig, maxAge: 15 * 60 * 1000 });
         res.cookie('sid_renewal', renewalToken, { ...sessionCookieConfig, maxAge: 7 * 24 * 60 * 60 * 1000 });
 
-        // Redirect back to your React app's dashboard
         res.redirect(`${process.env.FRONTEND_URL}/workspace`);
     } catch (systemFault) {
         console.error('OAuth Callback Error:', systemFault);
@@ -176,12 +204,14 @@ exports.googleCallback = (req, res) => {
     }
 };
 
-exports.renewSession = async (req, res) => {
+export const renewSession = async (req: Request, res: Response): Promise<void | Response> => {
     const { sid_renewal } = req.cookies;
     if (!sid_renewal) return res.status(401).json({ fault: 'Renewal state missing' });
 
     try {
-        const decodedPayload = jwtProvider.verify(sid_renewal, process.env.SIGNING_KEY_RENEWAL);
+        const decodedPayload = jwtProvider.verify(sid_renewal, process.env.SIGNING_KEY_RENEWAL as string) as jwtProvider.JwtPayload;
+        if (!decodedPayload.sub) throw new Error('Invalid token payload');
+
         const newPrimaryToken = mintSessionToken(decodedPayload.sub);
 
         res.cookie('sid_primary', newPrimaryToken, { ...sessionCookieConfig, maxAge: 15 * 60 * 1000 });
@@ -193,15 +223,20 @@ exports.renewSession = async (req, res) => {
     }
 };
 
-exports.terminateSession = (req, res) => {
+export const terminateSession = (req: Request, res: Response): void => {
     res.clearCookie('sid_primary', sessionCookieConfig);
     res.clearCookie('sid_renewal', sessionCookieConfig);
     res.status(200).json({ status: 'Session terminated' });
 };
 
-exports.generateAccessTicket = async (req, res) => {
+export const generateAccessTicket = async (req: AuthenticatedRequest, res: Response): Promise<void | Response> => {
     try {
-        const { asset_id, recipient_identity, valid_hours } = req.body;
+        const { asset_id, recipient_identity, valid_hours } = req.body as TicketRequest;
+
+        if (!req.sessionIdentity) {
+            return res.status(401).json({ fault: 'Unauthorized request.' });
+        }
+
         const ownerId = req.sessionIdentity.sub;
 
         const asset = await dbClient.vaultAsset.findFirst({
