@@ -1,10 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import axios, { AxiosError } from 'axios';
+import { AxiosError } from 'axios';
 import { Loader2, CheckCircle, AlertTriangle, ShieldCheck } from 'lucide-react';
-import { ApiFault } from '../api/axios'; // Reuse our error interface
+import networkClient, { ApiFault } from '../api/axios';
 
-// Define the shape of our status type
 type VerificationStatus = 'loading' | 'success' | 'error';
 
 const VerifyEmail: React.FC = () => {
@@ -14,10 +13,17 @@ const VerifyEmail: React.FC = () => {
     const [statusText, setStatusText] = useState<string>('Verifying your email... Please wait.');
     const [statusType, setStatusType] = useState<VerificationStatus>('loading');
 
+    // This ref prevents React Strict Mode from verifying the token twice
+    const hasFetched = useRef(false);
+
     useEffect(() => {
+        // If we already fired the request, exit immediately
+        if (hasFetched.current) return;
+        hasFetched.current = true;
+
         const verifyAccount = async () => {
             try {
-                const response = await axios.get(`http://localhost:5000/auth/verify/${token}`);
+                const response = await networkClient.get(`/identity/verify/${token}`);
 
                 setStatusType('success');
                 setStatusText(response.data.status || 'Email verified successfully.');
@@ -35,7 +41,6 @@ const VerifyEmail: React.FC = () => {
     }, [token, navigate]);
 
     return (
-        // Radial gradient background
         <div className="flex flex-1 items-center justify-center bg-slate-950 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-950/40 via-slate-950 to-slate-950 p-4 min-h-screen relative overflow-hidden">
 
         {/* Ambient background glow orbs */}

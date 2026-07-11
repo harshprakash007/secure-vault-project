@@ -1,31 +1,56 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import { Loader2, Eye, EyeOff } from 'lucide-react';
 import networkClient from '../api/axios';
 import { AxiosError } from 'axios';
 import { ApiFault } from '../api/axios';
 
 const Register: React.FC = () => {
-  // Explicitly type the state as strings
+  // Form State
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
+  const [confirmPassword, setConfirmPassword] = useState<string>('');
   const [error, setError] = useState<string>('');
+
+  // UI State
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [showPassword, setShowPassword] = useState<boolean>(false);
+
   const navigate = useNavigate();
 
-  // Type the form event
   const handleSignUp = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setError('');
+
+    // Client-side validation
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+
+    setIsLoading(true);
+
     try {
-      await networkClient.post('/identity/provision', { identityClaim: email, secretKey: password });
+      // Sending exact keys required by your backend
+      await networkClient.post('/identity/provision', {
+        identityClaim: email,
+        secretKey: password
+      });
       navigate('/auth/identify');
     } catch (err) {
-      // Type-cast the error to AxiosError
       const axiosError = err as AxiosError<ApiFault>;
       setError(axiosError.response?.data?.fault || 'Registration failed. Please try again.');
+    } finally {
+      setIsLoading(false);
     }
   };
 
   return (
-    // Radial gradient background
     <div className="flex flex-1 items-center justify-center bg-slate-950 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-950/40 via-slate-950 to-slate-950 p-4 min-h-screen relative overflow-hidden">
 
     {/* Ambient background glow orbs */}
@@ -65,22 +90,55 @@ const Register: React.FC = () => {
     required
     />
     </div>
+
     <div>
     <label className="block text-[11px] font-bold tracking-widest text-slate-400 uppercase mb-2">Password</label>
+    <div className="relative">
     <input
-    type="password"
+    type={showPassword ? "text" : "password"}
     placeholder="••••••••"
-    className="w-full px-4 py-3 bg-slate-950/50 border border-slate-700/50 rounded-xl text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/50 transition-all shadow-inner"
+    className="w-full px-4 py-3 pr-12 bg-slate-950/50 border border-slate-700/50 rounded-xl text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/50 transition-all shadow-inner"
     value={password}
     onChange={(e) => setPassword(e.target.value)}
     required
     />
+    <button
+    type="button"
+    onClick={() => setShowPassword(!showPassword)}
+    className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors focus:outline-none"
+    >
+    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+    </button>
     </div>
+    </div>
+
+    <div>
+    <label className="block text-[11px] font-bold tracking-widest text-slate-400 uppercase mb-2">Re-enter Password</label>
+    <div className="relative">
+    <input
+    type={showPassword ? "text" : "password"}
+    placeholder="••••••••"
+    className="w-full px-4 py-3 pr-12 bg-slate-950/50 border border-slate-700/50 rounded-xl text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/50 transition-all shadow-inner"
+    value={confirmPassword}
+    onChange={(e) => setConfirmPassword(e.target.value)}
+    required
+    />
+    </div>
+    </div>
+
     <button
     type="submit"
-    className="w-full px-4 py-3.5 mt-6 text-white bg-gradient-to-r from-indigo-600 to-cyan-600 rounded-xl hover:from-indigo-500 hover:to-cyan-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 font-semibold tracking-wide transition-all shadow-[0_0_20px_-5px_rgba(6,182,212,0.5)]"
+    disabled={isLoading}
+    className="w-full px-4 py-3.5 mt-6 text-white bg-gradient-to-r from-indigo-600 to-cyan-600 rounded-xl hover:from-indigo-500 hover:to-cyan-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 font-semibold tracking-wide transition-all shadow-[0_0_20px_-5px_rgba(6,182,212,0.5)] disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-center gap-2"
     >
-    SIGN UP
+    {isLoading ? (
+      <>
+      <Loader2 size={18} className="animate-spin" />
+      <span>SIGNING UP...</span>
+      </>
+    ) : (
+      <span>SIGN UP</span>
+    )}
     </button>
     </form>
 

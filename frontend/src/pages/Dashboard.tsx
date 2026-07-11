@@ -1,24 +1,27 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { useSession } from '../context/AuthContext'; // Using our custom hook!
-import { LogOut, FileText, Loader2, FilePlus, Trash2, Key, Shield, Share2 } from 'lucide-react';
+import { useSession } from '../context/AuthContext';
+import { LogOut, FileText, Loader2, FilePlus, Trash2, Key, Shield, Share2, Download } from 'lucide-react';
 import networkClient, { VaultAsset, AssetIndexResponse, TicketGenerationResponse, ApiFault } from '../api/axios';
 import { AxiosError } from 'axios';
+import { encryptFileLocally, decryptFileLocally } from '../utils/crypto';
 
 const Dashboard = () => {
   const { destroySession } = useSession();
 
-  // Explicitly type our state variables
   const [files, setFiles] = useState<VaultAsset[]>([]);
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [uploadCount, setUploadCount] = useState<number>(0);
   const [pin, setPin] = useState<string>('');
 
-  // Type the ref as an HTMLInputElement
+  // Download state variables
+  const [downloadAssetId, setDownloadAssetId] = useState<string | null>(null);
+  const [downloadPin, setDownloadPin] = useState<string>('');
+  const [isDownloading, setIsDownloading] = useState<boolean>(false);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const fetchFiles = async () => {
     try {
-      // Type the expected response from Axios
       const response = await networkClient.get<AssetIndexResponse>('/assets/index');
       setFiles(response.data.assets);
     } catch (error) {
@@ -54,14 +57,19 @@ const Dashboard = () => {
     const formData = new FormData();
     formData.append('pin', pin);
 
-    selectedFiles.forEach(file => {
-      formData.append('encrypted_payloads', file);
-    });
-
     try {
+      for (const file of selectedFiles) {
+        const { encryptedBlob, ivHex, saltHex } = await encryptFileLocally(file, pin);
+
+        formData.append('encrypted_payloads', encryptedBlob, file.name);
+        formData.append('ivs', ivHex);
+        formData.append('salts', saltHex);
+      }
+
       await networkClient.post('/assets/ingest', formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
+
       setPin('');
       await fetchFiles();
     } catch (error) {
@@ -72,6 +80,75 @@ const Dashboard = () => {
       setIsUploading(false);
       setUploadCount(0);
       if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleDownload = async () => {
+    if (!downloadAssetId || downloadPin.length < 4) return;
+    setIsDownloading(true);
+
+    try {
+      // responseType 'arraybuffer' prevents Axios from corrupting the binary data
+      const response = await networkClient.post(
+        `/assets/download/${downloadAssetId}`,
+        { pin: downloadPin },
+        { responseType: 'arraybuffer' }
+      );
+
+      // Axios converts header keys to lowercase
+      const ivHex = response.headers['x-crypto-iv'];
+      const saltHex = response.headers['x-crypto-salt'];
+      const contentDisposition = response.headers['content-disposition'];
+
+      let filename = 'decrypted-vault-file';
+      if (contentDisposition && contentDisposition.includes('filename=')) {
+        const matches = /filename="([^"]+)"/.exec(contentDisposition);
+        if (matches && matches[1]) filename = matches[1];
+      }
+
+      // Run browser-side decryption
+      const decryptedBuffer = await decryptFileLocally(
+        response.data,
+        downloadPin,
+        ivHex,
+        saltHex
+      );
+
+      // Trigger the browser to save the file
+      const blob = new Blob([decryptedBuffer], { type: 'application/octet-stream' });
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(downloadUrl);
+
+      alert('File decrypted and downloaded successfully!');
+
+      // Reset states and refresh the file list (file is now burned)
+      setDownloadAssetId(null);
+      setDownloadPin('');
+      await fetchFiles();
+
+    } catch (error) {
+      const axiosError = error as AxiosError<ApiFault>;
+      // Handle binary response errors
+      if (axiosError.response?.data instanceof ArrayBuffer) {
+        const decoder = new TextDecoder('utf-8');
+        const errorText = decoder.decode(axiosError.response.data);
+        try {
+          const parsedError = JSON.parse(errorText);
+          alert(parsedError.fault || 'Decryption failed. Incorrect PIN.');
+        } catch {
+          alert('Decryption failed. The file may be corrupted.');
+        }
+      } else {
+        alert('Network error during download.');
+      }
+    } finally {
+      setIsDownloading(false);
     }
   };
 
@@ -105,7 +182,6 @@ const Dashboard = () => {
 
   return (
     <div className="flex-1 flex flex-col min-h-screen bg-slate-950 text-slate-200 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-slate-950 relative overflow-hidden">
-
     {/* Top Navigation Bar */}
     <header className="relative z-20 flex items-center justify-between px-8 py-5 bg-slate-900/50 backdrop-blur-md border-b border-slate-800/50">
     <div className="flex items-center space-x-3 text-cyan-400">
@@ -125,10 +201,8 @@ const Dashboard = () => {
 
     {/* Main Content Area */}
     <main className="relative z-10 w-full max-w-6xl p-8 mx-auto mt-6">
-
     {/* Upload Panel */}
     <section className="p-8 mb-10 bg-slate-900/40 backdrop-blur-xl border border-slate-700/50 shadow-[0_0_40px_-15px_rgba(99,102,241,0.2)] rounded-2xl relative overflow-hidden">
-    {/* Decorative glow inside the upload box */}
     <div className="absolute -top-24 -right-24 w-64 h-64 bg-indigo-500/10 rounded-full blur-[80px]"></div>
 
     <h2 className="mb-2 text-2xl font-bold tracking-tight text-white flex items-center gap-3">
@@ -136,13 +210,13 @@ const Dashboard = () => {
     Upload Files
     </h2>
     <p className="mb-8 text-slate-400 text-sm tracking-wide">
-    Create a PIN to secure your files before uploading. Max 10 files per batch.
+    Files are encrypted locally in your browser. The server never sees your data.
     </p>
 
     <div className="flex flex-col md:flex-row md:items-end gap-6">
     <div className="flex-1 max-w-sm">
     <label className="block mb-2 text-[11px] font-bold tracking-widest text-slate-400 uppercase">
-    Security PIN (Min 4 chars)
+    Encryption PIN (Min 4 chars)
     </label>
     <div className="relative">
     <div className="absolute inset-y-0 left-0 flex items-center pl-4 pointer-events-none">
@@ -173,7 +247,7 @@ const Dashboard = () => {
     className="flex items-center justify-center px-8 py-3.5 space-x-3 text-white transition-all bg-gradient-to-r from-indigo-600 to-cyan-600 rounded-xl shadow-[0_0_20px_-5px_rgba(6,182,212,0.4)] hover:from-indigo-500 hover:to-cyan-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 font-bold tracking-wide disabled:opacity-50 disabled:cursor-not-allowed md:w-auto w-full"
     >
     {isUploading ? <Loader2 className="animate-spin" size={20} /> : <FilePlus size={20} />}
-    <span>{isUploading ? `UPLOADING (${uploadCount})...` : 'SELECT FILES'}</span>
+    <span>{isUploading ? `ENCRYPTING & UPLOADING (${uploadCount})...` : 'SELECT FILES'}</span>
     </button>
     </div>
     </section>
@@ -195,12 +269,19 @@ const Dashboard = () => {
     ) : (
       files.map((file) => (
         <article key={file.id} className="relative flex flex-col p-5 transition-all bg-slate-900/60 border rounded-xl border-slate-700/50 hover:border-cyan-500/50 hover:shadow-[0_0_25px_-10px_rgba(34,211,238,0.2)] group backdrop-blur-sm">
-
         <div className="flex items-start justify-between mb-4">
         <div className="p-3 text-cyan-400 bg-slate-800/80 rounded-lg shadow-inner border border-slate-700/50">
         <FileText size={20} />
         </div>
-
+        <div className="flex gap-2">
+        <button
+        onClick={() => setDownloadAssetId(file.id)}
+        className="flex items-center gap-1.5 text-xs font-bold text-indigo-400 hover:text-indigo-300 transition-colors px-3 py-1.5 bg-indigo-950/30 rounded-lg border border-indigo-900/50 hover:bg-indigo-900/40 opacity-0 group-hover:opacity-100"
+        title="Decrypt & Download"
+        >
+        <Download size={14} />
+        DECRYPT
+        </button>
         <button
         onClick={() => handleDelete(file.id)}
         className="p-2 transition-all rounded-md text-slate-600 hover:text-red-400 hover:bg-red-950/50 opacity-0 group-hover:opacity-100"
@@ -209,18 +290,17 @@ const Dashboard = () => {
         <Trash2 size={18} />
         </button>
         </div>
-
+        </div>
         <div className="flex-1">
         <p className="font-semibold truncate text-slate-200 mb-1" title={file.original_filename}>
         {file.original_filename}
         </p>
         <div className="flex items-center space-x-2 text-[10px] uppercase tracking-widest text-slate-500 font-bold mb-4">
-        <span className="text-indigo-400">ENCRYPTED</span>
+        <span className="text-emerald-400">E2E ENCRYPTED</span>
         <span>•</span>
         <span>{new Date(file.uploaded_at).toLocaleDateString()}</span>
         </div>
         </div>
-
         <div className="pt-4 mt-auto border-t border-slate-800/50 flex items-center justify-between">
         <div className="text-[10px] font-mono text-slate-600 uppercase tracking-widest">
         ID: {file.id.split('-')[0]}
@@ -238,6 +318,50 @@ const Dashboard = () => {
     )}
     </div>
     </section>
+
+    {/* Decryption Modal */}
+    {downloadAssetId && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+      <div className="w-full max-w-sm p-8 border bg-slate-900 border-slate-700/50 rounded-2xl shadow-2xl">
+      <h3 className="mb-2 text-xl font-bold tracking-tight text-white flex items-center gap-2">
+      <Shield className="text-emerald-400" size={24} />
+      DECRYPT FILE
+      </h3>
+      <p className="mb-6 text-sm text-slate-400 tracking-wide">
+      Enter your secure PIN to decrypt this file. It will be permanently destroyed from the server after this download.
+      </p>
+
+      <input
+      type="password"
+      placeholder="••••"
+      value={downloadPin}
+      onChange={(e) => setDownloadPin(e.target.value)}
+      className="w-full py-3 px-4 mb-4 text-lg tracking-[0.5em] font-mono text-emerald-400 bg-slate-950/80 border border-slate-700/50 rounded-xl focus:ring-1 focus:ring-emerald-500/50 outline-none transition-all"
+      autoFocus
+      />
+
+      <div className="flex gap-3">
+      <button
+      onClick={() => {
+        setDownloadAssetId(null);
+        setDownloadPin('');
+      }}
+      disabled={isDownloading}
+      className="flex-1 px-4 py-3 text-sm font-bold tracking-wide text-slate-400 uppercase transition-all bg-slate-800 rounded-xl hover:bg-slate-700"
+      >
+      Cancel
+      </button>
+      <button
+      onClick={handleDownload}
+      disabled={isDownloading || downloadPin.length < 4}
+      className="flex-1 px-4 py-3 text-sm font-bold tracking-wide text-white uppercase transition-all bg-emerald-600 rounded-xl hover:bg-emerald-500 disabled:opacity-50 flex justify-center items-center gap-2"
+      >
+      {isDownloading ? <Loader2 className="animate-spin" size={18} /> : 'DECRYPT'}
+      </button>
+      </div>
+      </div>
+      </div>
+    )}
     </main>
     </div>
   );

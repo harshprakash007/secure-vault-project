@@ -1,27 +1,48 @@
+# =========================
 # Dependencies
+# =========================
 node_modules/
 
+# =========================
 # Environment Variables
+# =========================
 .env
 .env.local
 .env.*.local
+backend/.env
+frontend/.env
 
-# Uploaded & Encrypted Files (Never commit user data)
+# =========================
+# User Data & Vault Storage (CRITICAL)
+# =========================
 backend/uploads/
 backend/temp/
+uploads/
+temp/
 
-# Build outputs
-frontend/dist/
+# =========================
+# Build Outputs & Caches
+# =========================
 dist/
 build/
+frontend/dist/
+backend/dist/
 .vite/
+*.tsbuildinfo
+.eslintcache
 
-# Database / Prisma (If you ever use local SQLite for testing)
+# =========================
+# Database (Local Testing)
+# =========================
 *.db
 *.db-journal
+*.sqlite3
 
-# System & Debug files
+# =========================
+# System, IDEs, & Logs
+# =========================
 .DS_Store
+Thumbs.db
 *.log
 npm-debug.log*
 yarn-debug.log*

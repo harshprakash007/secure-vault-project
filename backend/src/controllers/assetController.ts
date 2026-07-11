@@ -3,18 +3,14 @@ import dbClient from '../config/db';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { pipeline } from 'stream/promises';
-import bcrypt from 'bcryptjs'; // Updated to match your tokenUtils import
-
-// Import our custom middleware interface so req.sessionIdentity is typed!
+import bcrypt from 'bcryptjs';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
-
-const ENCRYPTION_KEY = process.env.VAULT_MASTER_KEY as string;
-const ALGORITHM = 'aes-256-cbc';
 
 // --- Request Body Interfaces ---
 interface IngestBody {
     pin: string;
+    ivs?: string | string[];
+    salts?: string | string[];
 }
 
 interface DownloadBody {
@@ -27,53 +23,51 @@ interface TicketBody {
     valid_hours?: number;
 }
 
-
 export const ingestAsset = async (req: AuthenticatedRequest, res: Response): Promise<void | Response> => {
     try {
-        // Express.Multer.File[] handles array uploads
         const files = req.files as Express.Multer.File[];
 
         if (!files || files.length === 0) {
             return res.status(400).json({ fault: 'No asset payloads provided' });
         }
 
-        const { pin } = req.body as IngestBody;
+        const { pin, ivs, salts } = req.body as IngestBody;
         if (!pin || pin.length < 4) {
             return res.status(400).json({ fault: 'A PIN of at least 4 characters is required.' });
         }
 
-        const hashedPin = await bcrypt.hash(pin, 10);
+        // Multer's array handling means ivs/salts might be strings (if 1 file) or arrays (if multiple)
+        const ivArray = Array.isArray(ivs) ? ivs : [ivs];
+        const saltArray = Array.isArray(salts) ? salts : [salts];
 
         if (!req.sessionIdentity || !req.sessionIdentity.sub) {
             return res.status(401).json({ fault: 'Unauthorized context' });
         }
 
+        const hashedPin = await bcrypt.hash(pin, 10);
         const ownerId = req.sessionIdentity.sub;
         const ingestedAssets = [];
 
-        for (const file of files) {
+        for (let i = 0; i < files.length; i++) {
+            const file = files[i];
             const originalFilename = file.originalname;
             const tempPath = file.path;
 
             const storageKey = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}.enc`;
             const finalPath = path.join(__dirname, '../../uploads', storageKey);
-            const iv = crypto.randomBytes(16);
 
-            const readStream = fs.createReadStream(tempPath);
-            const cipher = crypto.createCipheriv(ALGORITHM, Buffer.from(ENCRYPTION_KEY, 'utf-8'), iv);
-            const writeStream = fs.createWriteStream(finalPath);
-
-            await pipeline(readStream, cipher, writeStream);
-            fs.unlinkSync(tempPath);
+            // The file is already encrypted by the browser, simply move it to storage
+            fs.renameSync(tempPath, finalPath);
 
             const newAsset = await dbClient.vaultAsset.create({
                 data: {
                     owner_id: ownerId,
                     original_filename: originalFilename,
                     s3_object_key: storageKey,
-                    crypto_iv: iv.toString('hex'),
-                                                              pin_hash: hashedPin,
-                                                              failed_attempts: 0
+                    crypto_iv: ivArray[i] as string,
+                    crypto_salt: saltArray[i] as string,
+                    pin_hash: hashedPin,
+                    failed_attempts: 0
                 }
             });
 
@@ -81,7 +75,7 @@ export const ingestAsset = async (req: AuthenticatedRequest, res: Response): Pro
         }
 
         res.status(201).json({
-            status: `Batch ingestion complete. ${ingestedAssets.length} assets secured.`,
+            status: `Batch ingestion complete. ${ingestedAssets.length} assets secured via E2E encryption.`,
             assets: ingestedAssets
         });
     } catch (systemFault) {
@@ -92,7 +86,7 @@ export const ingestAsset = async (req: AuthenticatedRequest, res: Response): Pro
                 if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
             });
         }
-        res.status(500).json({ fault: 'Internal vault error during batch encryption sequence' });
+        res.status(500).json({ fault: 'Internal vault error during batch ingestion sequence' });
     }
 };
 
@@ -132,9 +126,7 @@ export const removeAsset = async (req: AuthenticatedRequest, res: Response): Pro
         }
 
         const filePath = path.join(__dirname, '../../uploads', fileRecord.s3_object_key);
-        if (fs.existsSync(filePath)) {
-            fs.unlinkSync(filePath);
-        }
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
 
         await dbClient.vaultAsset.delete({ where: { id: id } });
         res.status(200).json({ status: 'File permanently deleted' });
@@ -190,7 +182,6 @@ export const downloadAsset = async (req: Request, res: Response): Promise<void |
                 await dbClient.vaultAsset.delete({ where: { id: id } });
                 return res.status(403).json({ fault: 'Too many incorrect attempts. The file has been permanently destroyed.' });
             }
-
             return res.status(401).json({ fault: `Incorrect PIN. You have ${3 - updatedRecord.failed_attempts} attempts left.` });
         }
 
@@ -199,33 +190,31 @@ export const downloadAsset = async (req: Request, res: Response): Promise<void |
             return res.status(404).json({ fault: 'Encrypted payload is missing from the server.' });
         }
 
+        // Set headers so the React frontend can grab the IV and Salt to decrypt it
         res.setHeader('Content-Disposition', `attachment; filename="${fileRecord.original_filename}"`);
         res.setHeader('Content-Type', 'application/octet-stream');
-        res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+        res.setHeader('X-Crypto-IV', fileRecord.crypto_iv);
+        res.setHeader('X-Crypto-Salt', fileRecord.crypto_salt);
+        res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, X-Crypto-IV, X-Crypto-Salt');
 
+        // Stream the raw encrypted file to the client
         const readStream = fs.createReadStream(filePath);
-        const decipher = crypto.createDecipheriv(
-            ALGORITHM,
-            Buffer.from(ENCRYPTION_KEY, 'utf-8'),
-                                                 Buffer.from(fileRecord.crypto_iv, 'hex')
-        );
+        readStream.pipe(res);
 
-        // 1. Stream the file to the user completely
-        await pipeline(readStream, decipher, res);
-
-        // 2. THE BURN-AFTER-READING TRIGGER
-        try {
-            if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-            await dbClient.vaultAsset.delete({ where: { id: id } });
-            console.log(`[Burn-After-Reading] File ${id} successfully downloaded directly and destroyed.`);
-        } catch (cleanupError) {
-            console.error('Failed to destroy file after download:', cleanupError);
-        }
+        readStream.on('end', async () => {
+            try {
+                if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+                await dbClient.vaultAsset.delete({ where: { id: id } });
+                console.log(`[Burn-After-Reading] File ${id} successfully downloaded and destroyed.`);
+            } catch (cleanupError) {
+                console.error('Failed to destroy file after download:', cleanupError);
+            }
+        });
 
     } catch (systemFault) {
-        console.error('Decryption stream failed:', systemFault);
+        console.error('Download stream failed:', systemFault);
         if (!res.headersSent) {
-            res.status(500).json({ fault: 'Failed to decrypt and download the asset.' });
+            res.status(500).json({ fault: 'Failed to download the asset.' });
         }
     }
 };
@@ -327,33 +316,31 @@ export const downloadViaTicket = async (req: Request, res: Response): Promise<vo
             return res.status(404).json({ fault: 'Encrypted payload is missing from the server.' });
         }
 
+        // Set headers so the React frontend can grab the IV and Salt to decrypt it
         res.setHeader('Content-Disposition', `attachment; filename="${fileRecord.original_filename}"`);
         res.setHeader('Content-Type', 'application/octet-stream');
-        res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+        res.setHeader('X-Crypto-IV', fileRecord.crypto_iv);
+        res.setHeader('X-Crypto-Salt', fileRecord.crypto_salt);
+        res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, X-Crypto-IV, X-Crypto-Salt');
 
+        // Stream the raw encrypted file to the client
         const readStream = fs.createReadStream(filePath);
-        const decipher = crypto.createDecipheriv(
-            ALGORITHM,
-            Buffer.from(ENCRYPTION_KEY, 'utf-8'),
-                                                 Buffer.from(fileRecord.crypto_iv, 'hex')
-        );
+        readStream.pipe(res);
 
-        // 1. Stream the file to the user completely
-        await pipeline(readStream, decipher, res);
-
-        // 2. THE BURN-AFTER-READING TRIGGER
-        try {
-            if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-            await dbClient.vaultAsset.delete({ where: { id: fileRecord.id } });
-            console.log(`[Burn-After-Reading] File ${fileRecord.id} downloaded via ticket and destroyed.`);
-        } catch (cleanupError) {
-            console.error('Failed to destroy file after download:', cleanupError);
-        }
+        readStream.on('end', async () => {
+            try {
+                if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+                await dbClient.vaultAsset.delete({ where: { id: fileRecord.id } });
+                console.log(`[Burn-After-Reading] File ${fileRecord.id} downloaded via ticket and destroyed.`);
+            } catch (cleanupError) {
+                console.error('Failed to destroy file after ticket download:', cleanupError);
+            }
+        });
 
     } catch (systemFault) {
-        console.error('Ticket decryption stream failed:', systemFault);
+        console.error('Ticket download stream failed:', systemFault);
         if (!res.headersSent) {
-            res.status(500).json({ fault: 'Failed to decrypt and download the asset via ticket.' });
+            res.status(500).json({ fault: 'Failed to download the asset via ticket.' });
         }
     }
 };

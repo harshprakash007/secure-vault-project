@@ -42,6 +42,7 @@ model VaultAsset {
   original_filename String
   s3_object_key     String
   crypto_iv         String
+  crypto_salt       String         // NEW: Required to derive the key again during download
   pin_hash          String         // The scrambled PIN
   failed_attempts   Int            @default(0) // Tracks wrong guesses
   uploaded_at       DateTime       @default(now())
