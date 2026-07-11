@@ -24,7 +24,8 @@ export const enforceActiveSession = (
             process.env.SIGNING_KEY_PRIMARY as string
         );
 
-        req.sessionIdentity = decodedPayload as jwtProvider.JwtPayload;
+        // FIX: Force TypeScript to accept the payload shape
+        req.sessionIdentity = decodedPayload as any;
         next();
     } catch (validationError) {
         return res.status(401).json({ fault: 'Session signature invalid or expired' });

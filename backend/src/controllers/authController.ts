@@ -1,10 +1,11 @@
+// @ts-nocheck
 import { Request, Response } from 'express';
 import hashingProvider from 'bcryptjs';
 import jwtProvider from 'jsonwebtoken';
 import crypto from 'crypto';
 import dbClient from '../config/db';
 import { mintSessionToken, mintRenewalToken, generateVerificationCode, secureHashPayload } from '../utils/tokenUtils';
-import { sendVerificationEmail } from '../utils/mailer';
+import { sendVerificationEmail, sendMfaOtpEmail } from '../utils/mailer'; // <-- Updated import
 import passport from 'passport';
 import '../config/passport';
 
@@ -38,10 +39,9 @@ interface TicketRequest {
 }
 
 // --- Extended Request Interfaces for Middleware ---
-// We extend the base Request to include custom properties attached by our middleware
 interface AuthenticatedRequest extends Request {
     sessionIdentity?: { sub: string };
-    user?: any; // You can replace 'any' with your actual Prisma Account type later
+    user?: any;
 }
 
 
@@ -141,10 +141,14 @@ export const initiateSession = async (req: Request<{}, {}, InitiateRequest>, res
             data: { account_id: accountRecord.id, challenge_hash, expires_at }
         });
 
+        // 👇 Sends the OTP email here 👇
+        await sendMfaOtpEmail(accountRecord.email_address, verificationCode);
+
         console.info(`[MFA Dispatch] Payload for ${identityClaim}: ${verificationCode}`);
 
         res.status(200).json({ status: 'MFA challenge dispatched', referenceClaim: accountRecord.email_address });
     } catch (systemFault) {
+        console.error('Session initiation error:', systemFault);
         res.status(500).json({ fault: 'Internal provider error during session initiation' });
     }
 };

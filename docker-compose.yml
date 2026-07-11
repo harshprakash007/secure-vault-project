@@ -1,0 +1,48 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: vault_admin
+      POSTGRES_PASSWORD: vault_secure_password
+      POSTGRES_DB: vault_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - vault_network
+
+  backend:
+    build: ./backend
+    ports:
+      - "5000:5000"
+    env_file:
+      - ./backend/.env  # This securely injects your local variables
+    environment:
+      - DATABASE_URL=postgresql://vault_admin:vault_secure_password@postgres:5432/vault_db?schema=public
+      - SERVICE_PORT=5000
+    volumes:
+      - vault_uploads:/app/uploads
+      - vault_temp:/app/temp
+    depends_on:
+      - postgres
+    networks:
+      - vault_network
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+    networks:
+      - vault_network
+
+volumes:
+  pgdata:
+  vault_uploads:
+  vault_temp:
+
+networks:
+  vault_network:
+    driver: bridge
