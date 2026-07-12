@@ -1,4 +1,8 @@
-import axiosProvider, { AxiosError, AxiosResponse, InternalAxiosRequestConfig } from 'axios';
+import axiosProvider, {
+  AxiosError,
+  AxiosResponse,
+  InternalAxiosRequestConfig,
+} from "axios";
 
 // 1. Extend the default Axios config to allow our custom retry flag
 export interface CustomAxiosRequestConfig extends InternalAxiosRequestConfig {
@@ -31,46 +35,46 @@ export interface TicketGenerationResponse {
 }
 
 const networkClient = axiosProvider.create({
-  baseURL: import.meta.env.VITE_API_BASE || 'http://localhost:5000/api',
+  baseURL: import.meta.env.VITE_API_BASE || "http://localhost:5000/api",
   withCredentials: true,
 });
 
 networkClient.interceptors.response.use(
   (networkResponse: AxiosResponse) => networkResponse,
-                                        async (networkFault: AxiosError<ApiFault>) => {
-                                          // Assert the config as our custom type
-                                          const originalConfig = networkFault.config as CustomAxiosRequestConfig;
+  async (networkFault: AxiosError<ApiFault>) => {
+    // Assert the config as our custom type
+    const originalConfig = networkFault.config as CustomAxiosRequestConfig;
 
-                                          if (!originalConfig) {
-                                            return Promise.reject(networkFault);
-                                          }
+    if (!originalConfig) {
+      return Promise.reject(networkFault);
+    }
 
-                                          // --- NEW: Add this check to prevent redirecting on public download routes ---
-                                          const isPublicDownload =
-                                          originalConfig.url?.includes('/ticket/download/') ||
-                                          originalConfig.url?.includes('/download/');
+    // --- NEW: Add this check to prevent redirecting on public download routes ---
+    const isPublicDownload =
+      originalConfig.url?.includes("/ticket/download/") ||
+      originalConfig.url?.includes("/download/");
 
-                                          if (isPublicDownload) {
-                                            return Promise.reject(networkFault); // Just pass the error to the component
-                                          }
-                                          // ----------------------------------------------------------------------------
+    if (isPublicDownload) {
+      return Promise.reject(networkFault); // Just pass the error to the component
+    }
+    // ----------------------------------------------------------------------------
 
-                                          if (
-                                            networkFault.response?.status === 401 &&
-                                            !originalConfig._isRetryAttempt &&
-                                            originalConfig.url !== '/identity/renew'
-                                          ) {
-                                            originalConfig._isRetryAttempt = true;
-                                            try {
-                                              await networkClient.post('/identity/renew');
-                                              return networkClient(originalConfig);
-                                            } catch (renewalFault) {
-                                              window.location.href = '/auth/identify';
-                                              return Promise.reject(renewalFault);
-                                            }
-                                          }
-                                          return Promise.reject(networkFault);
-                                        }
+    if (
+      networkFault.response?.status === 401 &&
+      !originalConfig._isRetryAttempt &&
+      originalConfig.url !== "/identity/renew"
+    ) {
+      originalConfig._isRetryAttempt = true;
+      try {
+        await networkClient.post("/identity/renew");
+        return networkClient(originalConfig);
+      } catch (renewalFault) {
+        window.location.href = "/auth/identify";
+        return Promise.reject(renewalFault);
+      }
+    }
+    return Promise.reject(networkFault);
+  },
 );
 
 export default networkClient;
