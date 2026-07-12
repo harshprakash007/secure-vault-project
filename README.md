@@ -1,78 +1,75 @@
 # Secure Vault
 
-Secure Vault is a full-stack secure file storage and sharing application built with React, Node.js, Express, and PostgreSQL. It features end-to-end encryption in the browser, multi-factor authentication, and self-destructing file sharing tickets.
+An enterprise-grade, zero-knowledge, end-to-end encrypted (E2EE) cloud storage and file-sharing platform.
 
-## Features
+Secure Vault is architected to ensure that data is encrypted directly within the client environment before transmission. The server infrastructure, underlying databases, and object storage providers are mathematically incapable of decrypting the stored assets. All cryptographic operations and key management remain strictly within the user's browser sandbox.
 
-- **End-to-End Encryption:** Files are encrypted in the browser using AES-256-GCM before being uploaded. The server never sees the raw data or the encryption keys.
-- **Multi-Factor Authentication (MFA):** Login flow uses email OTP for enhanced security.
-- **Secure File Sharing:** Generate time-limited (24-hour) access tickets to share files securely.
-- **Burn-After-Reading:** Shared files are destroyed after a successful download or 3 failed PIN attempts.
-- **OAuth Integration:** Sign in with Google (OAuth 2.0).
+## System Architecture & Security
 
-## Tech Stack
+- **Zero-Knowledge Encryption:** Files are encrypted and decrypted entirely client-side using the WebCrypto API (AES-256-GCM). The server acts purely as a stateless coordinator and never receives plaintext data or encryption keys.
+- **Direct-to-Cloud Streaming:** To optimize memory usage and bypass backend network bottlenecks, large encrypted blobs are streamed directly to S3-compatible object storage (MinIO, AWS S3, Cloudflare R2) via securely generated Presigned URLs.
+- **Enterprise Authentication:** Passwords and sensitive payloads are hashed using Argon2, the current industry standard for memory-hard key derivation.
+- **Threat Mitigation:** The Express backend is hardened with Helmet (strict CSP, HSTS, X-Frame-Options) and utilizes a Redis-backed distributed rate limiter configured to handle high concurrency while preventing brute-force attacks.
+- **Ephemeral Asset Sharing:** Implementation of "Burn-After-Reading" capabilities allows users to generate secure access tickets. Assets are immediately and permanently purged from both the database and the S3 bucket upon initial retrieval.
+- **Session Management:** JWT-based authentication is reinforced with Redis to allow immediate session invalidation and blacklisting upon user logout.
 
-- **Frontend:** React, Vite, Tailwind CSS, React Router, Axios, Lucide React
-- **Backend:** Node.js, Express, Prisma ORM, Passport.js, Multer, JSON Web Tokens
-- **Database:** PostgreSQL (via Docker Compose)
+## Technology Stack
 
-## Prerequisites
+| Component | Technology | Role |
+| :--- | :--- | :--- |
+| **Frontend UI** | React, Vite, TailwindCSS | Client interface and WebCrypto AES-GCM execution. |
+| **Backend API** | Node.js, Express, TypeScript | Stateless API for authentication, metadata, and URL generation. |
+| **Database** | PostgreSQL, Prisma ORM | Relational state and metadata persistence. |
+| **Caching Layer** | Redis | Session blacklists and distributed rate-limiting. |
+| **Object Storage** | MinIO / Cloudflare R2 | S3-compatible storage for encrypted asset blobs. |
 
-- Node.js (v18+ recommended)
-- Docker and Docker Compose (for PostgreSQL)
+---
 
-## Setup Instructions
+## Local Deployment (Docker Compose)
 
-1. **Clone the repository and install dependencies:**
+The application infrastructure is fully containerized and orchestrated via Docker Compose, intended for seamless local development and testing.
+
+### Requirements
+- Docker Engine and Docker Compose
+
+### Initialization
+
+1. **Clone the repository:**
    ```bash
-   cd backend && npm install
-   cd ../frontend && npm install
+   git clone https://github.com/your-username/secure-vault.git
+   cd secure-vault
    ```
 
-2. **Environment Variables:**
-   - Review and update `backend/.env` with your secure keys. Note: For a production deployment, ensure you change all secrets (e.g., `VAULT_MASTER_KEY`, JWT signing keys) and never commit them to version control.
-   - Ensure `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, and `EMAIL_PASS` are correctly configured to send OTP and verification emails.
-
-3. **Start the Database:**
+2. **Provision the Infrastructure:**
+   The following command initializes the PostgreSQL database, Redis cache, MinIO S3 Server, Node.js API, and the React frontend proxied via Nginx.
    ```bash
-   docker-compose up -d postgres
-   ```
-   *Wait a few moments for Postgres to initialize.*
-
-4. **Initialize Database Schema:**
-   ```bash
-   cd backend
-   npm run schema:sync
-   npm run schema:generate
+   docker compose up --build -d
    ```
 
-5. **Start the Application:**
-   You can start the frontend and backend separately:
-   
-   **Backend:**
-   ```bash
-   cd backend
-   npm run watch
-   ```
+3. **Access the Interface:**
+   Navigate to `http://localhost` via a standard web browser.
 
-   **Frontend:**
-   ```bash
-   cd frontend
-   npm run dev
-   ```
+---
 
-   *Alternatively, run the full stack via Docker:*
-   ```bash
-   docker-compose up --build
-   ```
+## Production Deployment (Serverless / Managed Cloud)
 
-## Development
+For public production deployment, the architecture is designed to decouple into managed cloud services for infinite scalability and reduced maintenance overhead.
 
-- Frontend runs on `http://localhost:5173`
-- Backend API runs on `http://localhost:5000`
+1. **Frontend (Vercel / Netlify):** Deploy the `frontend` directory. Ensure the `VITE_API_BASE` environment variable is configured to target your production backend URL.
+2. **Backend (Render):** A `render.yaml` infrastructure-as-code configuration is provided. Connecting the repository to Render via Blueprint will automatically provision the Node.js API.
+3. **Database (Supabase / Neon):** Provision a managed PostgreSQL instance and inject the `DATABASE_URL` environment variable into the backend service.
+4. **Redis (Upstash):** Provision a serverless Redis cluster. Inject the host, port, and password credentials into the backend service.
+5. **Storage (Cloudflare R2 / AWS S3):** Provision an S3-compatible bucket named `vault-assets`. Inject the corresponding `S3_ACCESS_KEY`, `S3_SECRET_KEY`, and `S3_ENDPOINT` into the backend service.
 
-## Security Notes
+## Testing & Validation
 
-- The PIN used to encrypt files is never sent to the server. The server stores a `bcrypt` hash of the PIN to verify download attempts.
-- Files expire and are automatically deleted from the server 24 hours after upload.
-- Three failed download attempts (incorrect PIN) will trigger an automatic destruction of the encrypted file.
+The backend incorporates a comprehensive Jest and Supertest integration suite designed to validate cryptographic hashing, rate limiters, session destruction, and API endpoint integrity.
+
+```bash
+cd backend
+npm install
+npm test
+```
+
+## License
+MIT License.
