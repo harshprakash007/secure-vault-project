@@ -31,7 +31,8 @@ const Login = () => {
   };
 
   const handleGoogleLogin = () => {
-    window.location.href = 'http://localhost:5000/api/identity/google';
+    const apiBase = import.meta.env.VITE_API_BASE || 'http://localhost:5000/api';
+    window.location.href = `${apiBase}/identity/google`;
   };
 
   return (

@@ -1,10 +1,8 @@
-// @ts-nocheck
 import { Request, Response } from 'express';
 import dbClient from '../config/db';
 import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
-import bcrypt from 'bcryptjs';
+import argon2 from 'argon2';
+import { Prisma } from '@prisma/client';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
 
 // --- Request Body Interfaces ---
@@ -24,72 +22,71 @@ interface TicketBody {
     valid_hours?: number;
 }
 
-export const ingestAsset = async (req: AuthenticatedRequest, res: Response): Promise<void | Response> => {
+import { PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import s3Client from '../utils/s3';
+
+// ... other imports stay the same (we'll assume the top part is fine for now)
+
+export const generatePresignedUrl = async (req: AuthenticatedRequest, res: Response): Promise<void | Response> => {
     try {
-        const files = req.files as Express.Multer.File[];
-
-        if (!files || files.length === 0) {
-            return res.status(400).json({ fault: 'No asset payloads provided' });
-        }
-
-        const { pin, ivs, salts } = req.body as IngestBody;
-        if (!pin || pin.length < 4) {
-            return res.status(400).json({ fault: 'A PIN of at least 4 characters is required.' });
-        }
-
-        // Multer's array handling means ivs/salts might be strings (if 1 file) or arrays (if multiple)
-        const ivArray = Array.isArray(ivs) ? ivs : [ivs];
-        const saltArray = Array.isArray(salts) ? salts : [salts];
-
         if (!req.sessionIdentity || !req.sessionIdentity.sub) {
             return res.status(401).json({ fault: 'Unauthorized context' });
         }
 
-        const hashedPin = await bcrypt.hash(pin, 10);
-        const ownerId = req.sessionIdentity.sub;
-        const ingestedAssets = [];
+        const storageKey = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}.enc`;
+        const bucketName = process.env.S3_BUCKET_NAME || 'vault-assets';
 
-        for (let i = 0; i < files.length; i++) {
-            const file = files[i];
-            const originalFilename = file.originalname;
-            const tempPath = file.path;
-
-            const storageKey = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}.enc`;
-            const finalPath = path.join(__dirname, '../../uploads', storageKey);
-
-            // The file is already encrypted by the browser, simply move it to storage
-            // Fix for Docker EXDEV cross-device link errors: copy then unlink
-            fs.copyFileSync(tempPath, finalPath);
-            fs.unlinkSync(tempPath);
-
-            const newAsset = await dbClient.vaultAsset.create({
-                data: {
-                    owner_id: ownerId,
-                    original_filename: originalFilename,
-                    s3_object_key: storageKey,
-                    crypto_iv: ivArray[i] as string,
-                    crypto_salt: saltArray[i] as string,
-                    pin_hash: hashedPin,
-                    failed_attempts: 0
-                }
-            });
-
-            ingestedAssets.push(newAsset);
-        }
-
-        res.status(201).json({
-            status: `Batch ingestion complete. ${ingestedAssets.length} assets secured via E2E encryption.`,
-            assets: ingestedAssets
+        const command = new PutObjectCommand({
+            Bucket: bucketName,
+            Key: storageKey,
+            ContentType: 'application/octet-stream'
         });
-    } catch (systemFault) {
-        console.error(systemFault);
-        const files = req.files as Express.Multer.File[];
-        if (files) {
-            files.forEach(file => {
-                if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
-            });
+
+        // Presigned URL expires in 15 minutes
+        let uploadUrl = await getSignedUrl(s3Client, command, { expiresIn: 900 });
+        if (process.env.RUNTIME_ENV !== 'production') {
+            uploadUrl = uploadUrl.replace('http://minio:9000', 'http://localhost:9000');
         }
-        res.status(500).json({ fault: 'Internal vault error during batch ingestion sequence' });
+
+        res.status(200).json({ uploadUrl, storageKey });
+    } catch (systemFault) {
+        console.error('Presigned URL error:', systemFault);
+        res.status(500).json({ fault: 'Failed to generate upload link' });
+    }
+};
+
+export const confirmUpload = async (req: AuthenticatedRequest, res: Response): Promise<void | Response> => {
+    try {
+        if (!req.sessionIdentity || !req.sessionIdentity.sub) {
+            return res.status(401).json({ fault: 'Unauthorized context' });
+        }
+
+        const ownerId = req.sessionIdentity.sub;
+        const { pin, iv, salt, original_filename, storage_key, size_bytes } = req.body;
+
+        if (!pin || pin.length < 4) {
+            return res.status(400).json({ fault: 'A PIN of at least 4 characters is required.' });
+        }
+
+        const hashedPin = await argon2.hash(pin);
+
+        const newAsset = await dbClient.vaultAsset.create({
+            data: {
+                owner_id: ownerId,
+                original_filename: original_filename,
+                s3_object_key: storage_key,
+                crypto_iv: iv,
+                crypto_salt: salt,
+                pin_hash: hashedPin,
+                failed_attempts: 0,
+            }
+        });
+
+        res.status(201).json({ status: 'Asset secured via E2E encryption.', asset: { ...newAsset, size_bytes } });
+    } catch (systemFault) {
+        console.error('Confirm upload error:', systemFault);
+        res.status(500).json({ fault: 'Failed to finalize asset registration' });
     }
 };
 
@@ -100,9 +97,14 @@ export const listAssets = async (req: AuthenticatedRequest, res: Response): Prom
         }
 
         const ownerId = req.sessionIdentity.sub;
-        const assets = await dbClient.vaultAsset.findMany({
+        const rawAssets = await dbClient.vaultAsset.findMany({
             where: { owner_id: ownerId },
-            orderBy: { uploaded_at: 'desc' }
+            orderBy: { uploaded_at: 'desc' },
+            include: { _count: { select: { access_tickets: true } } }
+        });
+
+        const assets = rawAssets.map(asset => {
+            return { ...asset };
         });
         res.status(200).json({ assets });
     } catch (systemFault) {
@@ -112,7 +114,7 @@ export const listAssets = async (req: AuthenticatedRequest, res: Response): Prom
 
 export const removeAsset = async (req: AuthenticatedRequest, res: Response): Promise<void | Response> => {
     try {
-        const { id } = req.params;
+        const id = req.params.id as string;
 
         if (!req.sessionIdentity || !req.sessionIdentity.sub) {
             return res.status(401).json({ fault: 'Unauthorized context' });
@@ -121,17 +123,19 @@ export const removeAsset = async (req: AuthenticatedRequest, res: Response): Pro
         const ownerId = req.sessionIdentity.sub;
 
         const fileRecord = await dbClient.vaultAsset.findFirst({
-            where: { id: id, owner_id: ownerId }
+            where: { id, owner_id: ownerId }
         });
 
         if (!fileRecord) {
             return res.status(404).json({ fault: 'File not found or you do not have permission to delete it.' });
         }
 
-        const filePath = path.join(__dirname, '../../uploads', fileRecord.s3_object_key);
-        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        // Delete from S3
+        const bucketName = process.env.S3_BUCKET_NAME || 'vault-assets';
+        const { DeleteObjectCommand } = require('@aws-sdk/client-s3');
+        await s3Client.send(new DeleteObjectCommand({ Bucket: bucketName, Key: fileRecord.s3_object_key })).catch(console.error);
 
-        await dbClient.vaultAsset.delete({ where: { id: id } });
+        await dbClient.vaultAsset.delete({ where: { id } });
         res.status(200).json({ status: 'File permanently deleted' });
     } catch (systemFault) {
         console.error(systemFault);
@@ -141,14 +145,14 @@ export const removeAsset = async (req: AuthenticatedRequest, res: Response): Pro
 
 export const downloadAsset = async (req: Request, res: Response): Promise<void | Response> => {
     try {
-        const { id } = req.params;
+        const id = req.params.id as string;
         const { pin } = req.body as DownloadBody;
 
         if (!pin) {
             return res.status(400).json({ fault: 'PIN is required to access this file.' });
         }
 
-        const fileRecord = await dbClient.vaultAsset.findUnique({ where: { id: id } });
+        const fileRecord = await dbClient.vaultAsset.findUnique({ where: { id } });
 
         if (!fileRecord) {
             return res.status(404).json({ fault: 'File not found. It may have already been downloaded and destroyed.' });
@@ -158,9 +162,11 @@ export const downloadAsset = async (req: Request, res: Response): Promise<void |
         const hoursSinceUpload = (Date.now() - fileRecord.uploaded_at.getTime()) / (1000 * 60 * 60);
 
         if (hoursSinceUpload > EXPIRY_HOURS) {
-            await dbClient.vaultAsset.delete({ where: { id: id } });
-            const filePath = path.join(__dirname, '../../uploads', fileRecord.s3_object_key);
-            if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+            // Delete from S3
+            const expBucket = process.env.S3_BUCKET_NAME || 'vault-assets';
+            const { DeleteObjectCommand } = require('@aws-sdk/client-s3');
+            await s3Client.send(new DeleteObjectCommand({ Bucket: expBucket, Key: fileRecord.s3_object_key })).catch(console.error);
+            await dbClient.vaultAsset.delete({ where: { id } });
 
             return res.status(410).json({
                 fault: 'Security Policy: File exceeded the 24-hour lifespan and has been permanently purged.'
@@ -171,54 +177,64 @@ export const downloadAsset = async (req: Request, res: Response): Promise<void |
             return res.status(403).json({ fault: 'Security lockout. File destroyed due to too many failed attempts.' });
         }
 
-        const isPinCorrect = await bcrypt.compare(pin, fileRecord.pin_hash);
+        const isPinCorrect = await argon2.verify(fileRecord.pin_hash, pin);
 
         if (!isPinCorrect) {
             const updatedRecord = await dbClient.vaultAsset.update({
-                where: { id: id },
+                where: { id },
                 data: { failed_attempts: fileRecord.failed_attempts + 1 }
             });
 
             if (updatedRecord.failed_attempts >= 3) {
-                const filePath = path.join(__dirname, '../../uploads', fileRecord.s3_object_key);
-                if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-                await dbClient.vaultAsset.delete({ where: { id: id } });
+                // Delete from S3
+                const lockBucket = process.env.S3_BUCKET_NAME || 'vault-assets';
+                const { DeleteObjectCommand: DelCmd } = require('@aws-sdk/client-s3');
+                await s3Client.send(new DelCmd({ Bucket: lockBucket, Key: fileRecord.s3_object_key })).catch(console.error);
+                await dbClient.vaultAsset.delete({ where: { id } });
                 return res.status(403).json({ fault: 'Too many incorrect attempts. The file has been permanently destroyed.' });
             }
             return res.status(401).json({ fault: `Incorrect PIN. You have ${3 - updatedRecord.failed_attempts} attempts left.` });
         }
 
-        const filePath = path.join(__dirname, '../../uploads', fileRecord.s3_object_key);
-        if (!fs.existsSync(filePath)) {
-            return res.status(404).json({ fault: 'Encrypted payload is missing from the server.' });
+        // Generate Presigned Download URL from S3
+        const bucketName = process.env.S3_BUCKET_NAME || 'vault-assets';
+        const command = new GetObjectCommand({
+            Bucket: bucketName,
+            Key: fileRecord.s3_object_key,
+            ResponseContentDisposition: `attachment; filename="${fileRecord.original_filename}"`,
+        });
+
+        // URL expires in 15 minutes
+        let downloadUrl = await getSignedUrl(s3Client, command, { expiresIn: 900 });
+        if (process.env.RUNTIME_ENV !== 'production') {
+            downloadUrl = downloadUrl.replace('http://minio:9000', 'http://localhost:9000');
         }
 
-        // Set headers so the React frontend can grab the IV and Salt to decrypt it
-        res.setHeader('Content-Disposition', `attachment; filename="${fileRecord.original_filename}"`);
-        res.setHeader('Content-Type', 'application/octet-stream');
-        res.setHeader('X-Crypto-IV', fileRecord.crypto_iv);
-        res.setHeader('X-Crypto-Salt', fileRecord.crypto_salt);
-        res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, X-Crypto-IV, X-Crypto-Salt');
-
-        // Stream the raw encrypted file to the client
-        const readStream = fs.createReadStream(filePath);
-        readStream.pipe(res);
-
-        readStream.on('end', async () => {
+        // Since this is burn-after-reading, we'll queue it for deletion in 5 minutes
+        // (to give the client time to download it)
+        setTimeout(async () => {
             try {
-                if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-                await dbClient.vaultAsset.delete({ where: { id: id } });
-                console.log(`[Burn-After-Reading] File ${id} successfully downloaded and destroyed.`);
-            } catch (cleanupError) {
-                console.error('Failed to destroy file after download:', cleanupError);
+                // Delete from S3
+                const { DeleteObjectCommand } = require('@aws-sdk/client-s3');
+                await s3Client.send(new DeleteObjectCommand({ Bucket: bucketName, Key: fileRecord.s3_object_key }));
+                // Delete from DB
+                await dbClient.vaultAsset.delete({ where: { id } }).catch(() => {});
+                console.log(`[Burn-After-Reading] File ${id} destroyed from S3.`);
+            } catch (err) {
+                console.error('Failed to destroy file from S3:', err);
             }
+        }, 5 * 60 * 1000);
+
+        res.status(200).json({
+            downloadUrl,
+            crypto_iv: fileRecord.crypto_iv,
+            crypto_salt: fileRecord.crypto_salt,
+            original_filename: fileRecord.original_filename
         });
 
     } catch (systemFault) {
-        console.error('Download stream failed:', systemFault);
-        if (!res.headersSent) {
-            res.status(500).json({ fault: 'Failed to download the asset.' });
-        }
+        console.error('Download presign failed:', systemFault);
+        res.status(500).json({ fault: 'Failed to generate download link.' });
     }
 };
 
@@ -265,7 +281,7 @@ export const generateAccessTicket = async (req: AuthenticatedRequest, res: Respo
 
 export const downloadViaTicket = async (req: Request, res: Response): Promise<void | Response> => {
     try {
-        const { ticketId } = req.params;
+        const ticketId = req.params.ticketId as string;
         const { pin } = req.body as DownloadBody;
 
         if (!pin) {
@@ -275,7 +291,7 @@ export const downloadViaTicket = async (req: Request, res: Response): Promise<vo
         const ticket = await dbClient.accessTicket.findUnique({
             where: { id: ticketId },
             include: { asset: true }
-        });
+        }) as (Prisma.AccessTicketGetPayload<{ include: { asset: true } }>) | null;
 
         if (!ticket) {
             return res.status(404).json({ fault: 'Ticket not found or already destroyed.' });
@@ -286,7 +302,7 @@ export const downloadViaTicket = async (req: Request, res: Response): Promise<vo
             return res.status(403).json({ fault: 'This access ticket has expired.' });
         }
 
-        const fileRecord = (ticket as any).asset;
+        const fileRecord = ticket.asset;
 
         if (!fileRecord) {
             return res.status(404).json({ fault: 'The underlying file is missing or has been destroyed.' });
@@ -296,7 +312,7 @@ export const downloadViaTicket = async (req: Request, res: Response): Promise<vo
             return res.status(403).json({ fault: 'Security lockout. File destroyed due to too many failed attempts.' });
         }
 
-        const isPinCorrect = await bcrypt.compare(pin, fileRecord.pin_hash);
+        const isPinCorrect = await argon2.verify(fileRecord.pin_hash, pin);
 
         if (!isPinCorrect) {
             const updatedRecord = await dbClient.vaultAsset.update({
@@ -305,8 +321,11 @@ export const downloadViaTicket = async (req: Request, res: Response): Promise<vo
             });
 
             if (updatedRecord.failed_attempts >= 3) {
-                const filePath = path.join(__dirname, '../../uploads', fileRecord.s3_object_key);
-                if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+                // Delete from S3
+                const bucketName = process.env.S3_BUCKET_NAME || 'vault-assets';
+                const { DeleteObjectCommand } = require('@aws-sdk/client-s3');
+                await s3Client.send(new DeleteObjectCommand({ Bucket: bucketName, Key: fileRecord.s3_object_key })).catch(console.error);
+
                 await dbClient.vaultAsset.delete({ where: { id: fileRecord.id } });
                 return res.status(403).json({ fault: 'Too many incorrect attempts. The file has been permanently destroyed.' });
             }
@@ -314,30 +333,33 @@ export const downloadViaTicket = async (req: Request, res: Response): Promise<vo
             return res.status(401).json({ fault: `Incorrect PIN. You have ${3 - updatedRecord.failed_attempts} attempts left.` });
         }
 
-        const filePath = path.join(__dirname, '../../uploads', fileRecord.s3_object_key);
-        if (!fs.existsSync(filePath)) {
-            return res.status(404).json({ fault: 'Encrypted payload is missing from the server.' });
-        }
+        // Generate Presigned Download URL from S3
+        const bucketName = process.env.S3_BUCKET_NAME || 'vault-assets';
+        const command = new GetObjectCommand({
+            Bucket: bucketName,
+            Key: fileRecord.s3_object_key,
+            ResponseContentDisposition: `attachment; filename="${fileRecord.original_filename}"`,
+        });
 
-        // Set headers so the React frontend can grab the IV and Salt to decrypt it
-        res.setHeader('Content-Disposition', `attachment; filename="${fileRecord.original_filename}"`);
-        res.setHeader('Content-Type', 'application/octet-stream');
-        res.setHeader('X-Crypto-IV', fileRecord.crypto_iv);
-        res.setHeader('X-Crypto-Salt', fileRecord.crypto_salt);
-        res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, X-Crypto-IV, X-Crypto-Salt');
+        const rawUrl = await getSignedUrl(s3Client, command, { expiresIn: 900 });
+        const downloadUrl = rawUrl.replace('http://minio:9000', 'http://localhost:9000');
 
-        // Stream the raw encrypted file to the client
-        const readStream = fs.createReadStream(filePath);
-        readStream.pipe(res);
-
-        readStream.on('end', async () => {
+        setTimeout(async () => {
             try {
-                if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-                await dbClient.vaultAsset.delete({ where: { id: fileRecord.id } });
-                console.log(`[Burn-After-Reading] File ${fileRecord.id} downloaded via ticket and destroyed.`);
-            } catch (cleanupError) {
-                console.error('Failed to destroy file after ticket download:', cleanupError);
+                const { DeleteObjectCommand } = require('@aws-sdk/client-s3');
+                await s3Client.send(new DeleteObjectCommand({ Bucket: bucketName, Key: fileRecord.s3_object_key }));
+                await dbClient.vaultAsset.delete({ where: { id: fileRecord.id } }).catch(() => {});
+                console.log(`[Burn-After-Reading] File ${fileRecord.id} downloaded via ticket and destroyed from S3.`);
+            } catch (err) {
+                console.error('Failed to destroy file from S3:', err);
             }
+        }, 5 * 60 * 1000);
+
+        res.status(200).json({
+            downloadUrl,
+            crypto_iv: fileRecord.crypto_iv,
+            crypto_salt: fileRecord.crypto_salt,
+            original_filename: fileRecord.original_filename
         });
 
     } catch (systemFault) {

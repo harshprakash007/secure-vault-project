@@ -1,4 +1,13 @@
+# ─────────────────────────────────────────────────────────
+# Secure Vault — Docker Compose (Dev + Production Ready)
+# ─────────────────────────────────────────────────────────
+# Local dev:  docker compose up postgres minio createbuckets redis -d
+# Full stack: docker compose up --build -d
+# ─────────────────────────────────────────────────────────
+
 services:
+
+  # ── Database ─────────────────────────────────────────
   postgres:
     image: postgres:15-alpine
     environment:
@@ -11,37 +20,103 @@ services:
       - pgdata:/var/lib/postgresql/data
     networks:
       - vault_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vault_admin -d vault_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
+  # ── Object Storage (S3-compatible) ───────────────────
+  minio:
+    image: minio/minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+      MINIO_API_CORS_ALLOW_ORIGIN: "*"
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - vault_network
+    restart: unless-stopped
+
+  # ── Auto-create S3 bucket on startup ─────────────────
+  createbuckets:
+    image: minio/mc
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      sleep 5;
+      mc alias set myminio http://minio:9000 minioadmin minioadmin;
+      mc mb myminio/vault-assets || true;
+      exit 0;
+      "
+    networks:
+      - vault_network
+
+  # ── Caching & Session Store ──────────────────────────
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - vault_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Backend API ──────────────────────────────────────
   backend:
     build: ./backend
     ports:
       - "5000:5000"
     env_file:
-      - ./backend/.env  # This securely injects your local variables
+      - ./backend/.env
     environment:
       - DATABASE_URL=postgresql://vault_admin:vault_secure_password@postgres:5432/vault_db?schema=public
       - SERVICE_PORT=5000
-    volumes:
-      - vault_uploads:/app/uploads
-      - vault_temp:/app/temp
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - S3_ENDPOINT=http://minio:9000
+      - S3_ACCESS_KEY=minioadmin
+      - S3_SECRET_KEY=minioadmin
+      - S3_BUCKET_NAME=vault-assets
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
     networks:
       - vault_network
+    restart: unless-stopped
 
+  # ── Frontend (Nginx + React SPA) ─────────────────────
   frontend:
     build: ./frontend
     ports:
-      - "5173:80"
+      - "80:80"
     depends_on:
       - backend
     networks:
       - vault_network
+    restart: unless-stopped
 
 volumes:
   pgdata:
-  vault_uploads:
-  vault_temp:
+  minio_data:
+  redis_data:
 
 networks:
   vault_network:

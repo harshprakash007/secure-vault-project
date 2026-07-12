@@ -1,58 +1,29 @@
-import { Router, Request } from 'express';
-import multer from 'multer';
-import path from 'path';
-import fs from 'fs';
-
-// We combine all imports into one single statement here to avoid the redeclaration error
+import { Router } from 'express';
+import { enforceActiveSession } from '../middleware/authMiddleware';
 import {
-    ingestAsset,
+    generatePresignedUrl,
+    confirmUpload,
     listAssets,
     removeAsset,
-    downloadAsset,
     generateAccessTicket,
-    downloadViaTicket
+    downloadViaTicket,
+    downloadAsset
 } from '../controllers/assetController';
 
-import { enforceActiveSession } from '../middleware/authMiddleware';
+const vaultRouter = Router();
 
-const tempDir = path.join(__dirname, '../../temp');
-const uploadDir = path.join(__dirname, '../../uploads');
+// --- Core Asset Management (Requires active session) ---
+vaultRouter.get('/presigned-url', enforceActiveSession, generatePresignedUrl);
+vaultRouter.post('/confirm-upload', enforceActiveSession, confirmUpload);
+vaultRouter.get('/index', enforceActiveSession, listAssets);
+vaultRouter.delete('/:id', enforceActiveSession, removeAsset);
 
-if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir);
-if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir);
+// --- Secure Asset Retrieval ---
+// 1. Owner downloads via session
+vaultRouter.post('/download/:id', enforceActiveSession, downloadAsset);
+// 2. Ticket generation
+vaultRouter.post('/ticket', enforceActiveSession, generateAccessTicket);
+// 3. Public download via ticket
+vaultRouter.post('/ticket/download/:ticketId', downloadViaTicket);
 
-const storageEngine = multer.diskStorage({
-    destination: (req: Request, file: Express.Multer.File, cb: (error: Error | null, destination: string) => void) => {
-        cb(null, tempDir);
-    },
-    filename: (req: Request, file: Express.Multer.File, cb: (error: Error | null, filename: string) => void) => {
-        const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-        cb(null, 'raw-' + uniqueSuffix + path.extname(file.originalname));
-    }
-});
-
-const uploadMiddleware = multer({ storage: storageEngine });
-const assetRouter: Router = Router();
-
-// === PUBLIC ROUTES ===
-// Anyone with the URL can hit these routes to submit the PIN and start the download
-assetRouter.post('/download/:id', downloadAsset);
-assetRouter.post('/ticket/download/:ticketId', downloadViaTicket);
-
-// === PROTECTED ROUTES ===
-// Require a valid JWT session for all routes below this line
-assetRouter.use(enforceActiveSession);
-
-// Batch upload route
-assetRouter.post('/ingest', uploadMiddleware.array('encrypted_payloads', 10), ingestAsset);
-
-// Fetch user's file list
-assetRouter.get('/index', listAssets);
-
-// Delete a specific file
-assetRouter.delete('/remove/:id', removeAsset);
-
-// Generate a sharing ticket for a file
-assetRouter.post('/ticket/generate', generateAccessTicket);
-
-export default assetRouter;
+export default vaultRouter;

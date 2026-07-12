@@ -9,6 +9,7 @@ import Register from './pages/Register';
 import ProtectedRoute from './components/ProtectedRoute';
 import DownloadPage from './pages/DownloadPage';
 import VerifyEmail from './pages/VerifyEmail';
+import Account from './pages/Account';
 
 const App: React.FC = () => {
   return (
@@ -31,6 +32,14 @@ const App: React.FC = () => {
     element={
       <ProtectedRoute>
       <Dashboard />
+      </ProtectedRoute>
+    }
+    />
+    <Route
+    path="/account"
+    element={
+      <ProtectedRoute>
+      <Account />
       </ProtectedRoute>
     }
     />

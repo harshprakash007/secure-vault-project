@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import passport from 'passport';
+import { enforceActiveSession } from '../middleware/authMiddleware';
 
 import {
     provisionAccount,
@@ -8,7 +9,8 @@ import {
     finalizeSession,
     renewSession,
     terminateSession,
-    googleCallback
+    googleCallback,
+    deleteAccount
 } from '../controllers/authController';
 
 const identityRouter: Router = Router();
@@ -19,7 +21,8 @@ identityRouter.get('/verify/:token', verifyEmail);
 identityRouter.post('/initiate', initiateSession);
 identityRouter.post('/finalize', finalizeSession);
 identityRouter.post('/renew', renewSession);
-identityRouter.post('/terminate', terminateSession);
+identityRouter.post('/terminate', enforceActiveSession, terminateSession);
+identityRouter.delete('/account', enforceActiveSession, deleteAccount);
 
 // --- Google OAuth 2.0 ---
 // 1. This route initiates the Google login popup/redirect

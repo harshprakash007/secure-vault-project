@@ -1,11 +1,11 @@
-// @ts-nocheck
 import { Request, Response } from 'express';
-import hashingProvider from 'bcryptjs';
+import argon2 from 'argon2';
 import jwtProvider from 'jsonwebtoken';
 import crypto from 'crypto';
 import dbClient from '../config/db';
 import { mintSessionToken, mintRenewalToken, generateVerificationCode, secureHashPayload } from '../utils/tokenUtils';
 import { sendVerificationEmail, sendMfaOtpEmail } from '../utils/mailer'; // <-- Updated import
+import redisClient from '../utils/redis';
 import passport from 'passport';
 import '../config/passport';
 
@@ -32,15 +32,8 @@ interface FinalizeRequest {
     challengeResponse: string;
 }
 
-interface TicketRequest {
-    asset_id: string;
-    recipient_identity?: string;
-    valid_hours?: number;
-}
-
-// --- Extended Request Interfaces for Middleware ---
 interface AuthenticatedRequest extends Request {
-    sessionIdentity?: { sub: string };
+    sessionIdentity?: { sub: string, jti?: string };
     user?: any;
 }
 
@@ -48,6 +41,29 @@ interface AuthenticatedRequest extends Request {
 export const provisionAccount = async (req: Request<{}, {}, ProvisionRequest>, res: Response): Promise<void | Response> => {
     try {
         const { identityClaim, secretKey } = req.body;
+
+        // --- Server-side input validation ---
+        if (!identityClaim || !secretKey) {
+            return res.status(400).json({ fault: 'Email and password are required.' });
+        }
+
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (!emailRegex.test(identityClaim)) {
+            return res.status(400).json({ fault: 'Invalid email format.' });
+        }
+
+        if (secretKey.length < 8) {
+            return res.status(400).json({ fault: 'Password must be at least 8 characters.' });
+        }
+
+        const hasUppercase = /[A-Z]/.test(secretKey);
+        const hasLowercase = /[a-z]/.test(secretKey);
+        const hasNumber = /[0-9]/.test(secretKey);
+        if (!hasUppercase || !hasLowercase || !hasNumber) {
+            return res.status(400).json({ fault: 'Password must include uppercase, lowercase, and a number.' });
+        }
+        // ------------------------------------
+
         const existingRecord = await dbClient.account.findUnique({ where: { email_address: identityClaim } });
 
         if (existingRecord) {
@@ -81,7 +97,7 @@ export const provisionAccount = async (req: Request<{}, {}, ProvisionRequest>, r
 
 export const verifyEmail = async (req: Request, res: Response): Promise<void | Response> => {
     try {
-        const { token } = req.params;
+        const token = req.params.token as string;
 
         const accountRecord = await dbClient.account.findUnique({
             where: { verification_token: token }
@@ -130,7 +146,7 @@ export const initiateSession = async (req: Request<{}, {}, InitiateRequest>, res
             return res.status(400).json({ fault: 'Invalid credential configuration.' });
         }
 
-        const isCredentialValid = await hashingProvider.compare(secretKey, accountRecord.credential_hash);
+        const isCredentialValid = await argon2.verify(accountRecord.credential_hash, secretKey);
         if (!isCredentialValid) return res.status(401).json({ fault: 'Identity verification failed' });
 
         const verificationCode = generateVerificationCode();
@@ -144,7 +160,9 @@ export const initiateSession = async (req: Request<{}, {}, InitiateRequest>, res
         // 👇 Sends the OTP email here 👇
         await sendMfaOtpEmail(accountRecord.email_address, verificationCode);
 
-        console.info(`[MFA Dispatch] Payload for ${identityClaim}: ${verificationCode}`);
+        if (process.env.RUNTIME_ENV !== 'production') {
+            console.info(`[MFA Dispatch] Payload for ${identityClaim}: ${verificationCode}`);
+        }
 
         res.status(200).json({ status: 'MFA challenge dispatched', referenceClaim: accountRecord.email_address });
     } catch (systemFault) {
@@ -168,7 +186,7 @@ export const finalizeSession = async (req: Request<{}, {}, FinalizeRequest>, res
         if (!activeChallenge) return res.status(400).json({ fault: 'No active MFA challenge' });
         if (new Date() > activeChallenge.expires_at) return res.status(403).json({ fault: 'Challenge validity window expired' });
 
-        const isChallengeMet = await hashingProvider.compare(challengeResponse, activeChallenge.challenge_hash);
+        const isChallengeMet = await argon2.verify(activeChallenge.challenge_hash, challengeResponse);
         if (!isChallengeMet) return res.status(401).json({ fault: 'MFA challenge response invalid' });
 
         await dbClient.authChallenge.deleteMany({ where: { account_id: accountRecord.id } });
@@ -208,6 +226,42 @@ export const googleCallback = (req: AuthenticatedRequest, res: Response): void =
     }
 };
 
+export const deleteAccount = async (req: AuthenticatedRequest, res: Response): Promise<void | Response> => {
+    try {
+        if (!req.sessionIdentity || !req.sessionIdentity.sub) {
+            return res.status(401).json({ fault: 'Unauthorized context' });
+        }
+
+        const ownerId = req.sessionIdentity.sub;
+
+        // Find all assets to delete their physical files
+        const assets = await dbClient.vaultAsset.findMany({ where: { owner_id: ownerId } });
+        
+        const bucketName = process.env.S3_BUCKET_NAME || 'vault-assets';
+        const { DeleteObjectCommand } = require('@aws-sdk/client-s3');
+        const s3Client = require('../utils/s3').default;
+
+        for (const asset of assets) {
+            await s3Client.send(new DeleteObjectCommand({ Bucket: bucketName, Key: asset.s3_object_key })).catch(console.error);
+        }
+
+        // Delete the account (this will cascade delete DB records for assets, tickets, challenges)
+        await dbClient.account.delete({ where: { id: ownerId } });
+
+        if (req.sessionIdentity?.jti) {
+            await redisClient.setex(`blacklist:${req.sessionIdentity.jti}`, 15 * 60, 'revoked');
+        }
+
+        res.clearCookie('sid_primary', sessionCookieConfig);
+        res.clearCookie('sid_renewal', sessionCookieConfig);
+
+        res.status(200).json({ status: 'Account deleted' });
+    } catch (systemFault) {
+        console.error('Delete account error:', systemFault);
+        res.status(500).json({ fault: 'Internal error while deleting account' });
+    }
+};
+
 export const renewSession = async (req: Request, res: Response): Promise<void | Response> => {
     const { sid_renewal } = req.cookies;
     if (!sid_renewal) return res.status(401).json({ fault: 'Renewal state missing' });
@@ -227,49 +281,17 @@ export const renewSession = async (req: Request, res: Response): Promise<void | 
     }
 };
 
-export const terminateSession = (req: Request, res: Response): void => {
+export const terminateSession = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+    try {
+        if (req.sessionIdentity?.jti) {
+            // Blacklist the token in Redis for 15 minutes (its max lifespan)
+            await redisClient.setex(`blacklist:${req.sessionIdentity.jti}`, 15 * 60, 'revoked');
+        }
+    } catch (err) {
+        console.error('Failed to blacklist token:', err);
+    }
+
     res.clearCookie('sid_primary', sessionCookieConfig);
     res.clearCookie('sid_renewal', sessionCookieConfig);
-    res.status(200).json({ status: 'Session terminated' });
-};
-
-export const generateAccessTicket = async (req: AuthenticatedRequest, res: Response): Promise<void | Response> => {
-    try {
-        const { asset_id, recipient_identity, valid_hours } = req.body as TicketRequest;
-
-        if (!req.sessionIdentity) {
-            return res.status(401).json({ fault: 'Unauthorized request.' });
-        }
-
-        const ownerId = req.sessionIdentity.sub;
-
-        const asset = await dbClient.vaultAsset.findFirst({
-            where: { id: asset_id, owner_id: ownerId }
-        });
-
-        if (!asset) {
-            return res.status(404).json({ fault: 'Asset not found or access denied.' });
-        }
-
-        const hours = valid_hours || 24;
-        const validUntil = new Date(Date.now() + hours * 60 * 60 * 1000);
-
-        const ticket = await dbClient.accessTicket.create({
-            data: {
-                asset_id: asset.id,
-                recipient_identity: recipient_identity || 'Anonymous',
-                valid_until: validUntil
-            }
-        });
-
-        res.status(201).json({
-            status: 'Ticket generated',
-            ticket_id: ticket.id,
-            valid_until: ticket.valid_until
-        });
-
-    } catch (systemFault) {
-        console.error('Ticket generation failed:', systemFault);
-        res.status(500).json({ fault: 'Internal provider error during ticket generation.' });
-    }
+    res.status(200).json({ status: 'Session terminated securely' });
 };

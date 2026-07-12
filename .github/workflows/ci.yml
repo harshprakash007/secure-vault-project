@@ -1,0 +1,70 @@
+name: Secure Vault CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: vault_admin
+          POSTGRES_PASSWORD: vault_secure_password
+          POSTGRES_DB: vault_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: './backend/package-lock.json'
+
+      - name: Install Backend Dependencies
+        working-directory: ./backend
+        run: npm ci
+
+      - name: Generate Prisma Client
+        working-directory: ./backend
+        run: npx prisma generate
+
+      - name: Run Database Migrations
+        working-directory: ./backend
+        env:
+          DATABASE_URL: postgresql://vault_admin:vault_secure_password@localhost:5432/vault_db?schema=public
+        run: npx prisma db push --accept-data-loss
+
+      - name: Run Backend Integration Tests
+        working-directory: ./backend
+        env:
+          DATABASE_URL: postgresql://vault_admin:vault_secure_password@localhost:5432/vault_db?schema=public
+          REDIS_HOST: localhost
+          REDIS_PORT: 6379
+          RUNTIME_ENV: test
+          SIGNING_KEY_PRIMARY: test_primary_key_super_secret
+          SIGNING_KEY_RENEWAL: test_renewal_key_super_secret
+        run: npm test
+
+      - name: Test Docker Compose Build
+        run: docker compose build

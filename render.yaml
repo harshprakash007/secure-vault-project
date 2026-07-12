@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: secure-vault-backend
+    env: node
+    region: ohio
+    plan: free
+    rootDir: backend
+    buildCommand: npm ci && npx prisma generate && npm run build
+    startCommand: npm start
+    envVars:
+      - key: RUNTIME_ENV
+        value: production
+      - key: SERVICE_PORT
+        value: 10000
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_HOST
+        sync: false
+      - key: REDIS_PORT
+        sync: false
+      - key: REDIS_PASSWORD
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      - key: S3_BUCKET_NAME
+        sync: false
+      - key: SIGNING_KEY_PRIMARY
+        generateValue: true
+      - key: SIGNING_KEY_RENEWAL
+        generateValue: true
+      - key: FRONTEND_URL
+        sync: false

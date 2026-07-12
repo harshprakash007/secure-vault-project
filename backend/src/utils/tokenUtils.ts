@@ -1,10 +1,10 @@
 import jwtProvider from 'jsonwebtoken';
 import cryptoModule from 'crypto';
-import hashingProvider from 'bcryptjs';
+import argon2 from 'argon2';
 
 export const mintSessionToken = (subjectId: string): string => {
     return jwtProvider.sign(
-        { sub: subjectId },
+        { sub: subjectId, jti: cryptoModule.randomUUID() },
         process.env.SIGNING_KEY_PRIMARY as string,
         { expiresIn: '15m' }
     );
@@ -12,7 +12,7 @@ export const mintSessionToken = (subjectId: string): string => {
 
 export const mintRenewalToken = (subjectId: string): string => {
     return jwtProvider.sign(
-        { sub: subjectId },
+        { sub: subjectId, jti: cryptoModule.randomUUID() },
         process.env.SIGNING_KEY_RENEWAL as string,
         { expiresIn: '7d' }
     );
@@ -23,6 +23,5 @@ export const generateVerificationCode = (): string => {
 };
 
 export const secureHashPayload = async (plaintextPayload: string): Promise<string> => {
-    const entropySalt = await hashingProvider.genSalt(12);
-    return hashingProvider.hash(plaintextPayload, entropySalt);
+    return argon2.hash(plaintextPayload);
 };

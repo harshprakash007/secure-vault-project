@@ -22,6 +22,10 @@ export interface VaultAsset {
   s3_object_key: string;
   uploaded_at: string; // Serialized as a string over JSON
   failed_attempts: number;
+  size_bytes?: number;
+  _count?: {
+    access_tickets: number;
+  };
 }
 
 export interface AssetIndexResponse {

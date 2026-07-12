@@ -9,6 +9,7 @@ import {
   ShieldAlert
 } from "lucide-react";
 import networkClient from "../api/axios";
+import { decryptFileLocally } from "../utils/crypto";
 
 // Define the shape of our status state
 type DownloadStatus = "idle" | "downloading" | "success" | "destroyed" | "error";
@@ -37,24 +38,26 @@ const DownloadPage: React.FC = () => {
 
       const response = await networkClient.post(
         endpoint,
-        { pin },
-        {
-          responseType: "blob",
-        },
+        { pin }
       );
 
-      const disposition = response.headers["content-disposition"];
-      let filename = "secure-file";
-      if (disposition && disposition.includes("filename=")) {
-        const matches = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/.exec(
-          disposition,
-        );
-        if (matches != null && matches[1]) {
-          filename = matches[1].replace(/['"]/g, "");
-        }
-      }
+      const { downloadUrl, crypto_iv: ivHex, crypto_salt: saltHex, original_filename: filename } = response.data;
 
-      const blobUrl = window.URL.createObjectURL(new Blob([response.data]));
+      // Fetch the binary file directly from S3 using the Presigned URL
+      const s3Response = await fetch(downloadUrl);
+      if (!s3Response.ok) throw new Error('Failed to fetch file from S3');
+      const arrayBuffer = await s3Response.arrayBuffer();
+
+      // Decrypt the file locally using the same Web Crypto pipeline
+      const decryptedBuffer = await decryptFileLocally(
+        arrayBuffer,
+        pin,
+        ivHex,
+        saltHex
+      );
+
+      const blob = new Blob([decryptedBuffer], { type: 'application/octet-stream' });
+      const blobUrl = window.URL.createObjectURL(blob);
 
       const link = document.createElement("a");
       link.href = blobUrl;
@@ -67,22 +70,28 @@ const DownloadPage: React.FC = () => {
 
       setStatus("success");
     } catch (error: any) {
-      if (error.response && error.response.data instanceof Blob) {
-        const textError = await error.response.data.text();
-        const jsonError = JSON.parse(textError);
+      if (error.response && error.response.data instanceof ArrayBuffer) {
+        const decoder = new TextDecoder('utf-8');
+        const textError = decoder.decode(error.response.data);
+        try {
+          const jsonError = JSON.parse(textError);
 
-        if (error.response.status === 401) {
+          if (error.response.status === 401) {
+            setStatus("error");
+            setErrorMessage(jsonError.fault || "Incorrect PIN.");
+          } else if (
+            error.response.status === 403 ||
+            error.response.status === 404
+          ) {
+            setStatus("destroyed");
+            setErrorMessage(jsonError.fault || "File no longer available.");
+          } else {
+            setStatus("error");
+            setErrorMessage("An unexpected error occurred.");
+          }
+        } catch {
           setStatus("error");
-          setErrorMessage(jsonError.fault || "Incorrect PIN.");
-        } else if (
-          error.response.status === 403 ||
-          error.response.status === 404
-        ) {
-          setStatus("destroyed");
-          setErrorMessage(jsonError.fault || "File no longer available.");
-        } else {
-          setStatus("error");
-          setErrorMessage("An unexpected error occurred.");
+          setErrorMessage("Failed to decrypt. The file may be corrupted.");
         }
       } else {
         setStatus("error");

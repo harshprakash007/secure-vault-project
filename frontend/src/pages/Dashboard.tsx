@@ -1,9 +1,12 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useSession } from '../context/AuthContext';
-import { LogOut, FileText, Loader2, FilePlus, Trash2, Key, Shield, Share2, Download } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { LogOut, FileText, Loader2, FilePlus, Trash2, Key, Shield, Share2, Download, Upload, UserX, FolderUp } from 'lucide-react';
 import networkClient, { VaultAsset, AssetIndexResponse, TicketGenerationResponse, ApiFault } from '../api/axios';
 import { AxiosError } from 'axios';
 import { encryptFileLocally, decryptFileLocally } from '../utils/crypto';
+import JSZip from 'jszip';
+import toast from 'react-hot-toast';
 
 const Dashboard = () => {
   const { destroySession } = useSession();
@@ -18,7 +21,10 @@ const Dashboard = () => {
   const [downloadPin, setDownloadPin] = useState<string>('');
   const [isDownloading, setIsDownloading] = useState<boolean>(false);
 
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
 
   const fetchFiles = async () => {
     try {
@@ -33,21 +39,16 @@ const Dashboard = () => {
     fetchFiles();
   }, []);
 
-  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const processFiles = async (selectedFiles: File[]) => {
     if (pin.length < 4) {
-      alert('A PIN of at least 4 characters is required to secure your files.');
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      toast.error('A PIN of at least 4 characters is required to secure your files.');
       return;
     }
 
-    if (!e.target.files) return;
-
-    const selectedFiles = Array.from(e.target.files);
     if (selectedFiles.length === 0) return;
 
-    if (selectedFiles.length > 10) {
-      alert('You can only upload a maximum of 10 files at a time.');
-      if (fileInputRef.current) fileInputRef.current.value = '';
+    if (selectedFiles.length > 50) {
+      toast.error('You can only upload a maximum of 50 files at a time.');
       return;
     }
 
@@ -58,28 +59,122 @@ const Dashboard = () => {
     formData.append('pin', pin);
 
     try {
-      for (const file of selectedFiles) {
+      for (let i = 0; i < selectedFiles.length; i++) {
+        const file = selectedFiles[i];
+        setUploadCount(i + 1);
+
+        // 1. Get Presigned URL
+        const presignedResponse = await networkClient.get('/assets/presigned-url');
+        const { uploadUrl, storageKey } = presignedResponse.data;
+
+        // 2. Encrypt locally
         const { encryptedBlob, ivHex, saltHex } = await encryptFileLocally(file, pin);
 
-        formData.append('encrypted_payloads', encryptedBlob, file.name);
-        formData.append('ivs', ivHex);
-        formData.append('salts', saltHex);
+        // 3. Upload directly to S3 (bypassing backend)
+        await fetch(uploadUrl, {
+            method: 'PUT',
+            body: encryptedBlob,
+            headers: {
+                'Content-Type': 'application/octet-stream',
+            },
+        });
+
+        // 4. Confirm upload and save metadata to backend DB
+        await networkClient.post('/assets/confirm-upload', {
+            pin,
+            iv: ivHex,
+            salt: saltHex,
+            original_filename: file.name,
+            storage_key: storageKey,
+            size_bytes: encryptedBlob.size
+        });
       }
 
-      await networkClient.post('/assets/ingest', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
-      });
-
       setPin('');
+      toast.success(`${selectedFiles.length} file${selectedFiles.length > 1 ? 's' : ''} securely vaulted via S3!`);
       await fetchFiles();
     } catch (error) {
       const axiosError = error as AxiosError<ApiFault>;
       console.error('Upload failed:', axiosError);
-      alert(axiosError.response?.data?.fault || 'Upload failed. Please try again.');
+      toast.error(axiosError.response?.data?.fault || 'Upload failed. Please try again.');
     } finally {
       setIsUploading(false);
       setUploadCount(0);
       if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files) return;
+    await processFiles(Array.from(e.target.files));
+  };
+
+  const handleFolderSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files || e.target.files.length === 0) return;
+    if (pin.length < 4) {
+      toast.error('A PIN of at least 4 characters is required.');
+      return;
+    }
+
+    setIsUploading(true);
+    const folderFiles = Array.from(e.target.files);
+
+    try {
+      // Determine the folder name from the relative path
+      const firstPath = (folderFiles[0] as any).webkitRelativePath || folderFiles[0].name;
+      const folderName = firstPath.split('/')[0] || 'folder';
+
+      toast.loading(`Zipping ${folderFiles.length} files from "${folderName}"...`, { id: 'zip-progress' });
+
+      // Zip all files in-browser using JSZip
+      const zip = new JSZip();
+      for (const file of folderFiles) {
+        const relativePath = (file as any).webkitRelativePath || file.name;
+        const arrayBuffer = await file.arrayBuffer();
+        zip.file(relativePath, arrayBuffer);
+      }
+
+      const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+      const zipFile = new File([zipBlob], `${folderName}.zip`, { type: 'application/zip' });
+
+      toast.dismiss('zip-progress');
+      toast.loading(`Encrypting & uploading ${folderName}.zip...`, { id: 'folder-upload' });
+
+      // Use the same S3 presigned URL flow
+      await processFiles([zipFile]);
+
+      toast.dismiss('folder-upload');
+    } catch (error) {
+      console.error('Folder upload failed:', error);
+      toast.dismiss('zip-progress');
+      toast.dismiss('folder-upload');
+      toast.error('Failed to zip and upload folder.');
+    } finally {
+      setIsUploading(false);
+      if (folderInputRef.current) folderInputRef.current.value = '';
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isUploading) setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+  };
+
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    if (isUploading) return;
+    const droppedFiles = Array.from(e.dataTransfer.files);
+    if (droppedFiles.length > 0) {
+      await processFiles(droppedFiles);
     }
   };
 
@@ -88,27 +183,22 @@ const Dashboard = () => {
     setIsDownloading(true);
 
     try {
-      // responseType 'arraybuffer' prevents Axios from corrupting the binary data
+      // Get Presigned Download URL from Backend
       const response = await networkClient.post(
         `/assets/download/${downloadAssetId}`,
-        { pin: downloadPin },
-        { responseType: 'arraybuffer' }
+        { pin: downloadPin }
       );
 
-      // Axios converts header keys to lowercase
-      const ivHex = response.headers['x-crypto-iv'];
-      const saltHex = response.headers['x-crypto-salt'];
-      const contentDisposition = response.headers['content-disposition'];
+      const { downloadUrl, crypto_iv: ivHex, crypto_salt: saltHex, original_filename: filename } = response.data;
 
-      let filename = 'decrypted-vault-file';
-      if (contentDisposition && contentDisposition.includes('filename=')) {
-        const matches = /filename="([^"]+)"/.exec(contentDisposition);
-        if (matches && matches[1]) filename = matches[1];
-      }
+      // Fetch the binary file directly from S3 using the Presigned URL
+      const s3Response = await fetch(downloadUrl);
+      if (!s3Response.ok) throw new Error('Failed to fetch file from S3');
+      const arrayBuffer = await s3Response.arrayBuffer();
 
       // Run browser-side decryption
       const decryptedBuffer = await decryptFileLocally(
-        response.data,
+        arrayBuffer,
         downloadPin,
         ivHex,
         saltHex
@@ -116,16 +206,16 @@ const Dashboard = () => {
 
       // Trigger the browser to save the file
       const blob = new Blob([decryptedBuffer], { type: 'application/octet-stream' });
-      const downloadUrl = window.URL.createObjectURL(blob);
+      const blobUrl = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
-      link.href = downloadUrl;
+      link.href = blobUrl;
       link.download = filename;
       document.body.appendChild(link);
       link.click();
       link.remove();
-      window.URL.revokeObjectURL(downloadUrl);
+      window.URL.revokeObjectURL(blobUrl);
 
-      alert('File decrypted and downloaded successfully!');
+      toast.success('File decrypted and downloaded successfully!');
 
       // Reset states and refresh the file list (file is now burned)
       setDownloadAssetId(null);
@@ -140,12 +230,12 @@ const Dashboard = () => {
         const errorText = decoder.decode(axiosError.response.data);
         try {
           const parsedError = JSON.parse(errorText);
-          alert(parsedError.fault || 'Decryption failed. Incorrect PIN.');
+          toast.error(parsedError.fault || 'Decryption failed. Incorrect PIN.');
         } catch {
-          alert('Decryption failed. The file may be corrupted.');
+          toast.error('Decryption failed. The file may be corrupted.');
         }
       } else {
-        alert('Network error during download.');
+        toast.error('Network error during download.');
       }
     } finally {
       setIsDownloading(false);
@@ -154,17 +244,17 @@ const Dashboard = () => {
 
   const handleGenerateTicket = async (assetId: string) => {
     try {
-      const response = await networkClient.post<TicketGenerationResponse>('/assets/ticket/generate', {
+      const response = await networkClient.post<TicketGenerationResponse>('/assets/ticket', {
         asset_id: assetId,
         valid_hours: 24
       });
 
       const shareUrl = `${window.location.origin}/ticket/${response.data.ticket_id}`;
       await navigator.clipboard.writeText(shareUrl);
-      alert('Secure download link copied to clipboard! (Expires in 24 hours)');
+      toast.success('Secure download link copied to clipboard! (Expires in 24 hours)');
     } catch (error) {
       console.error('Link generation failed:', error);
-      alert('Failed to create sharing link.');
+      toast.error('Failed to create sharing link.');
     }
   };
 
@@ -172,11 +262,11 @@ const Dashboard = () => {
     if (!window.confirm('Are you sure you want to permanently delete this file?')) return;
 
     try {
-      await networkClient.delete(`/assets/remove/${id}`);
+      await networkClient.delete(`/assets/${id}`);
       await fetchFiles();
     } catch (error) {
       console.error('Delete failed:', error);
-      alert('Failed to delete the file.');
+      toast.error('Failed to delete the file.');
     }
   };
 
@@ -190,6 +280,14 @@ const Dashboard = () => {
     Secure<span className="text-indigo-400">Vault</span>
     </h1>
     </div>
+    <div className="flex items-center space-x-2">
+    <Link
+    to="/account"
+    className="flex items-center px-4 py-2 space-x-2 text-sm font-semibold tracking-wide uppercase transition-all rounded-lg text-slate-400 hover:text-cyan-400 hover:bg-cyan-950/30 border border-transparent hover:border-cyan-900/50"
+    >
+    <UserX size={16} className="text-slate-500" />
+    <span>Account</span>
+    </Link>
     <button
     onClick={destroySession}
     className="flex items-center px-4 py-2 space-x-2 text-sm font-semibold tracking-wide uppercase transition-all rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-950/30 border border-transparent hover:border-red-900/50"
@@ -197,13 +295,31 @@ const Dashboard = () => {
     <LogOut size={16} />
     <span>Sign Out</span>
     </button>
+    </div>
     </header>
 
     {/* Main Content Area */}
     <main className="relative z-10 w-full max-w-6xl p-8 mx-auto mt-6">
     {/* Upload Panel */}
-    <section className="p-8 mb-10 bg-slate-900/40 backdrop-blur-xl border border-slate-700/50 shadow-[0_0_40px_-15px_rgba(99,102,241,0.2)] rounded-2xl relative overflow-hidden">
+    <section
+    className={`p-8 mb-10 bg-slate-900/40 backdrop-blur-xl border shadow-[0_0_40px_-15px_rgba(99,102,241,0.2)] rounded-2xl relative overflow-hidden transition-all duration-300 ${
+      isDragging
+        ? 'border-cyan-400 bg-cyan-950/20 shadow-[0_0_60px_-10px_rgba(34,211,238,0.3)]'
+        : 'border-slate-700/50'
+    }`}
+    onDragOver={handleDragOver}
+    onDragLeave={handleDragLeave}
+    onDrop={handleDrop}
+    >
     <div className="absolute -top-24 -right-24 w-64 h-64 bg-indigo-500/10 rounded-full blur-[80px]"></div>
+
+    {/* Drag overlay */}
+    {isDragging && (
+      <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-slate-950/60 backdrop-blur-sm rounded-2xl border-2 border-dashed border-cyan-400/50">
+      <Upload size={48} className="text-cyan-400 mb-3 animate-bounce" />
+      <p className="text-cyan-400 font-bold tracking-widest uppercase text-sm">Drop files to encrypt & upload</p>
+      </div>
+    )}
 
     <h2 className="mb-2 text-2xl font-bold tracking-tight text-white flex items-center gap-3">
     <FilePlus className="text-cyan-400" />
@@ -241,6 +357,14 @@ const Dashboard = () => {
     multiple
     />
 
+    <input
+    type="file"
+    ref={folderInputRef}
+    onChange={handleFolderSelect}
+    className="hidden"
+    {...({ webkitdirectory: '', directory: '' } as any)}
+    />
+
     <button
     onClick={() => fileInputRef.current?.click()}
     disabled={isUploading || pin.length < 4}
@@ -249,7 +373,23 @@ const Dashboard = () => {
     {isUploading ? <Loader2 className="animate-spin" size={20} /> : <FilePlus size={20} />}
     <span>{isUploading ? `ENCRYPTING & UPLOADING (${uploadCount})...` : 'SELECT FILES'}</span>
     </button>
+
+    <button
+    onClick={() => folderInputRef.current?.click()}
+    disabled={isUploading || pin.length < 4}
+    className="flex items-center justify-center px-8 py-3.5 space-x-3 text-white transition-all bg-gradient-to-r from-violet-600 to-fuchsia-600 rounded-xl shadow-[0_0_20px_-5px_rgba(168,85,247,0.4)] hover:from-violet-500 hover:to-fuchsia-500 focus:outline-none focus:ring-2 focus:ring-violet-500/50 font-bold tracking-wide disabled:opacity-50 disabled:cursor-not-allowed md:w-auto w-full"
+    >
+    {isUploading ? <Loader2 className="animate-spin" size={20} /> : <FolderUp size={20} />}
+    <span>{isUploading ? 'PROCESSING...' : 'UPLOAD FOLDER'}</span>
+    </button>
     </div>
+
+    {/* Drop zone hint */}
+    {!isUploading && (
+      <p className="mt-4 text-[11px] text-slate-500 tracking-widest uppercase text-center font-bold">
+      Or drag and drop files here
+      </p>
+    )}
     </section>
 
     {/* File Grid */}
@@ -295,10 +435,27 @@ const Dashboard = () => {
         <p className="font-semibold truncate text-slate-200 mb-1" title={file.original_filename}>
         {file.original_filename}
         </p>
-        <div className="flex items-center space-x-2 text-[10px] uppercase tracking-widest text-slate-500 font-bold mb-4">
-        <span className="text-emerald-400">E2E ENCRYPTED</span>
-        <span>•</span>
-        <span>{new Date(file.uploaded_at).toLocaleDateString()}</span>
+        
+        {/* Metadata Row 1 */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] uppercase tracking-widest font-bold mb-2">
+        <span className="text-emerald-400 bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-900/50">E2E ENCRYPTED</span>
+        {file.size_bytes && (
+            <span className="text-slate-400">{(file.size_bytes / 1024 / 1024).toFixed(2)} MB</span>
+        )}
+        </div>
+
+        {/* Metadata Row 2 */}
+        <div className="flex flex-col gap-1 text-[10px] uppercase tracking-widest font-bold text-slate-500 mb-4">
+        <div className="flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-cyan-500"></span>
+            Expires in: {Math.max(0, 24 - Math.floor((Date.now() - new Date(file.uploaded_at).getTime()) / (1000 * 60 * 60)))} hours
+        </div>
+        {(file._count?.access_tickets ?? 0) > 0 && (
+            <div className="flex items-center gap-1.5 text-indigo-400">
+                <Share2 size={10} />
+                {file._count?.access_tickets} Active Share Link{(file._count?.access_tickets !== 1) ? 's' : ''}
+            </div>
+        )}
         </div>
         </div>
         <div className="pt-4 mt-auto border-t border-slate-800/50 flex items-center justify-between">

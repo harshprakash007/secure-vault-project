@@ -6,12 +6,13 @@ export interface AuthenticatedRequest extends Request {
     sessionIdentity?: jwtProvider.JwtPayload & { sub?: string };
 }
 
-export const enforceActiveSession = (
+import redisClient from '../utils/redis';
+
+export const enforceActiveSession = async (
     req: AuthenticatedRequest,
     res: Response,
     next: NextFunction
-): void | Response => {
-    // req.cookies requires cookie-parser middleware and its types
+): Promise<void | Response> => {
     const primaryToken = req.cookies.sid_primary;
 
     if (!primaryToken) {
@@ -22,10 +23,16 @@ export const enforceActiveSession = (
         const decodedPayload = jwtProvider.verify(
             primaryToken,
             process.env.SIGNING_KEY_PRIMARY as string
-        );
+        ) as jwtProvider.JwtPayload;
 
-        // FIX: Force TypeScript to accept the payload shape
-        req.sessionIdentity = decodedPayload as any;
+        if (decodedPayload.jti) {
+            const isBlacklisted = await redisClient.get(`blacklist:${decodedPayload.jti}`);
+            if (isBlacklisted) {
+                return res.status(401).json({ fault: 'Session has been revoked' });
+            }
+        }
+
+        req.sessionIdentity = decodedPayload;
         next();
     } catch (validationError) {
         return res.status(401).json({ fault: 'Session signature invalid or expired' });
