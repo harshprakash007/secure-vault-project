@@ -53,7 +53,6 @@ networkClient.interceptors.response.use(
       return Promise.reject(networkFault);
     }
 
-    // --- NEW: Add this check to prevent redirecting on public download routes ---
     const isPublicDownload =
       originalConfig.url?.includes("/ticket/download/") ||
       originalConfig.url?.includes("/download/");
@@ -61,12 +60,13 @@ networkClient.interceptors.response.use(
     if (isPublicDownload) {
       return Promise.reject(networkFault); // Just pass the error to the component
     }
-    // ----------------------------------------------------------------------------
 
     if (
       networkFault.response?.status === 401 &&
       !originalConfig._isRetryAttempt &&
-      originalConfig.url !== "/identity/renew"
+      originalConfig.url !== "/identity/renew" &&
+      originalConfig.url !== "/identity/initiate" &&
+      originalConfig.url !== "/identity/finalize"
     ) {
       originalConfig._isRetryAttempt = true;
       try {
