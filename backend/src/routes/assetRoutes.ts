@@ -12,13 +12,11 @@ import {
 
 const vaultRouter = Router();
 
-// --- Core Asset Management (Requires active session) ---
 vaultRouter.get('/presigned-url', enforceActiveSession, generatePresignedUrl);
 vaultRouter.post('/confirm-upload', enforceActiveSession, confirmUpload);
 vaultRouter.get('/index', enforceActiveSession, listAssets);
 vaultRouter.delete('/:id', enforceActiveSession, removeAsset);
 
-// --- Secure Asset Retrieval ---
 // 1. Owner downloads via session
 vaultRouter.post('/download/:id', enforceActiveSession, downloadAsset);
 // 2. Ticket generation

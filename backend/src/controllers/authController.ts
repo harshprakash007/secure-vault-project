@@ -64,7 +64,14 @@ export const provisionAccount = async (req: Request<{}, {}, ProvisionRequest>, r
         }
 
 
-        const existingRecord = await dbClient.account.findUnique({ where: { email_address: identityClaim } });
+        const existingRecord = await dbClient.account.findFirst({
+            where: {
+                email_address: {
+                    equals: identityClaim,
+                    mode: 'insensitive'
+                }
+            }
+        });
 
         if (existingRecord) {
             return res.status(409).json({ fault: 'Identity claim already registered' });
@@ -130,7 +137,14 @@ export const verifyEmail = async (req: Request, res: Response): Promise<void | R
 export const initiateSession = async (req: Request<{}, {}, InitiateRequest>, res: Response): Promise<void | Response> => {
     try {
         const { identityClaim, secretKey } = req.body;
-        const accountRecord = await dbClient.account.findUnique({ where: { email_address: identityClaim } });
+        const accountRecord = await dbClient.account.findFirst({
+            where: {
+                email_address: {
+                    equals: identityClaim,
+                    mode: 'insensitive'
+                }
+            }
+        });
 
         if (!accountRecord) return res.status(401).json({ fault: 'Identity verification failed' });
 
@@ -174,7 +188,14 @@ export const finalizeSession = async (req: Request<{}, {}, FinalizeRequest>, res
     try {
         const { referenceClaim, challengeResponse } = req.body;
 
-        const accountRecord = await dbClient.account.findUnique({ where: { email_address: referenceClaim } });
+        const accountRecord = await dbClient.account.findFirst({
+            where: {
+                email_address: {
+                    equals: referenceClaim,
+                    mode: 'insensitive'
+                }
+            }
+        });
         if (!accountRecord) return res.status(400).json({ fault: 'State mismatch: Identity not found' });
 
         const activeChallenge = await dbClient.authChallenge.findFirst({
@@ -285,7 +306,14 @@ export const requestPasswordReset = async (req: Request, res: Response) => {
         const { email } = req.body;
         if (!email) return res.status(400).json({ fault: 'Email is required.' });
 
-        const account = await dbClient.account.findUnique({ where: { email_address: email } });
+        const account = await dbClient.account.findFirst({ 
+            where: { 
+                email_address: {
+                    equals: email,
+                    mode: 'insensitive'
+                } 
+            } 
+        });
         if (!account || account.auth_provider === 'google') {
             return res.status(200).json({ status: 'If that account exists, a reset link was sent.' });
         }

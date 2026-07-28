@@ -6,7 +6,6 @@ import {
 } from "passport-google-oauth20";
 import dbClient from "./db";
 
-// UPDATE: Use environment variable for the backend callback URL
 const serverUrl = process.env.BACKEND_URL || "http://localhost:5000";
 
 if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_CLIENT_ID !== 'your_google_client_id') {

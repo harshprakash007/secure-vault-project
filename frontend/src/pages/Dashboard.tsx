@@ -63,14 +63,11 @@ const Dashboard = () => {
         const file = selectedFiles[i];
         setUploadCount(i + 1);
 
-        // 1. Get Presigned URL
         const presignedResponse = await networkClient.get('/assets/presigned-url');
         const { uploadUrl, storageKey } = presignedResponse.data;
 
-        // 2. Encrypt locally
         const { encryptedBlob, ivHex, saltHex } = await encryptFileLocally(file, pin);
 
-        // 3. Upload directly to S3 (bypassing backend)
         await fetch(uploadUrl, {
             method: 'PUT',
             body: encryptedBlob,
@@ -79,7 +76,6 @@ const Dashboard = () => {
             },
         });
 
-        // 4. Confirm upload and save metadata to backend DB
         await networkClient.post('/assets/confirm-upload', {
             pin,
             iv: ivHex,

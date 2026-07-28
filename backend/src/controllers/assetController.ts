@@ -5,7 +5,6 @@ import argon2 from 'argon2';
 import { Prisma } from '@prisma/client';
 import { AuthenticatedRequest } from '../middleware/authMiddleware';
 
-// --- Request Body Interfaces ---
 interface IngestBody {
     pin: string;
     ivs?: string | string[];
@@ -26,7 +25,6 @@ import { PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import s3Client from '../utils/s3';
 
-// ... other imports stay the same (we'll assume the top part is fine for now)
 
 export const generatePresignedUrl = async (req: AuthenticatedRequest, res: Response): Promise<void | Response> => {
     try {

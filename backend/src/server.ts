@@ -94,10 +94,10 @@ const trafficLimiter = createRateLimiter({
   }),
 });
 
-// Strict auth rate limiter: 10 attempts per 15 minutes (brute-force protection)
+// Strict auth rate limiter: 100 attempts per 15 minutes (to avoid Docker NAT lockouts during dev)
 const authLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: 100,
   standardHeaders: true,
   legacyHeaders: false,
   message: { fault: "Too many authentication attempts. Please wait 15 minutes." },

@@ -46,7 +46,7 @@ const ForgotPassword = () => {
                 We've sent a password reset link to {email}.
               </p>
               <div className="mt-6">
-                <Link to="/login" className="text-cyan-400 hover:text-cyan-300 font-medium text-sm">
+                <Link to="/auth/identify" className="text-cyan-400 hover:text-cyan-300 font-medium text-sm">
                   Return to login
                 </Link>
               </div>
@@ -85,7 +85,7 @@ const ForgotPassword = () => {
               </div>
               
               <div className="mt-4 text-center">
-                <Link to="/login" className="flex items-center justify-center text-sm font-medium text-cyan-400 hover:text-cyan-300">
+                <Link to="/auth/identify" className="flex items-center justify-center text-sm font-medium text-cyan-400 hover:text-cyan-300">
                   <ArrowLeft size={16} className="mr-1" /> Back to login
                 </Link>
               </div>

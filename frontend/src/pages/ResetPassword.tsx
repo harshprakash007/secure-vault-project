@@ -31,7 +31,7 @@ const ResetPassword = () => {
       await networkClient.post('/identity/reset-password', { token, newPassword: password });
       setIsSuccess(true);
       toast.success('Password successfully reset!');
-      setTimeout(() => navigate('/login'), 3000);
+      setTimeout(() => navigate('/auth/identify'), 3000);
     } catch (err: any) {
       toast.error(err.response?.data?.fault || 'Failed to reset password. The link may have expired.');
     } finally {
