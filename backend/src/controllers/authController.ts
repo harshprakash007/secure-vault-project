@@ -4,7 +4,7 @@ import jwtProvider from 'jsonwebtoken';
 import crypto from 'crypto';
 import dbClient from '../config/db';
 import { mintSessionToken, mintRenewalToken, generateVerificationCode, secureHashPayload } from '../utils/tokenUtils';
-import { sendVerificationEmail, sendMfaOtpEmail } from '../utils/mailer'; // <-- Updated import
+import { sendVerificationEmail, sendMfaOtpEmail, sendPasswordResetEmail } from '../utils/mailer';
 import redisClient from '../utils/redis';
 import passport from 'passport';
 import '../config/passport';
@@ -12,11 +12,11 @@ import '../config/passport';
 const sessionCookieConfig = {
     httpOnly: true,
     secure: process.env.RUNTIME_ENV === 'production',
-    sameSite: 'strict' as const, // Must assert literal type for sameSite
+    sameSite: 'strict' as const,
     path: '/',
 };
 
-// --- Request Body Interfaces ---
+
 interface ProvisionRequest {
     identityClaim: string;
     secretKey: string;
@@ -42,7 +42,7 @@ export const provisionAccount = async (req: Request<{}, {}, ProvisionRequest>, r
     try {
         const { identityClaim, secretKey } = req.body;
 
-        // --- Server-side input validation ---
+
         if (!identityClaim || !secretKey) {
             return res.status(400).json({ fault: 'Email and password are required.' });
         }
@@ -62,7 +62,7 @@ export const provisionAccount = async (req: Request<{}, {}, ProvisionRequest>, r
         if (!hasUppercase || !hasLowercase || !hasNumber) {
             return res.status(400).json({ fault: 'Password must include uppercase, lowercase, and a number.' });
         }
-        // ------------------------------------
+
 
         const existingRecord = await dbClient.account.findUnique({ where: { email_address: identityClaim } });
 
@@ -157,7 +157,6 @@ export const initiateSession = async (req: Request<{}, {}, InitiateRequest>, res
             data: { account_id: accountRecord.id, challenge_hash, expires_at }
         });
 
-        // 👇 Sends the OTP email here 👇
         await sendMfaOtpEmail(accountRecord.email_address, verificationCode);
 
         if (process.env.RUNTIME_ENV !== 'production') {
@@ -278,6 +277,58 @@ export const renewSession = async (req: Request, res: Response): Promise<void | 
         res.clearCookie('sid_primary', sessionCookieConfig);
         res.clearCookie('sid_renewal', sessionCookieConfig);
         res.status(401).json({ fault: 'Renewal state invalid' });
+    }
+};
+
+export const requestPasswordReset = async (req: Request, res: Response) => {
+    try {
+        const { email } = req.body;
+        if (!email) return res.status(400).json({ fault: 'Email is required.' });
+
+        const account = await dbClient.account.findUnique({ where: { email_address: email } });
+        if (!account || account.auth_provider === 'google') {
+            return res.status(200).json({ status: 'If that account exists, a reset link was sent.' });
+        }
+
+        const resetToken = crypto.randomBytes(32).toString('hex');
+        await redisClient.setex(`reset:${resetToken}`, 15 * 60, account.id); // 15 mins expiry
+
+        await sendPasswordResetEmail(account.email_address, resetToken);
+
+        res.status(200).json({ status: 'If that account exists, a reset link was sent.' });
+    } catch (err) {
+        console.error('Password reset request error:', err);
+        res.status(500).json({ fault: 'Internal error processing request.' });
+    }
+};
+
+export const executePasswordReset = async (req: Request, res: Response) => {
+    try {
+        const { token, newPassword } = req.body;
+        if (!token || !newPassword) return res.status(400).json({ fault: 'Token and new password are required.' });
+
+        // Basic validation
+        if (newPassword.length < 12) return res.status(400).json({ fault: 'Password must be at least 12 characters.' });
+
+        const accountId = await redisClient.get(`reset:${token}`);
+        if (!accountId) {
+            return res.status(400).json({ fault: 'Invalid or expired password reset token.' });
+        }
+
+        const newHash = await argon2.hash(newPassword);
+
+        await dbClient.account.update({
+            where: { id: accountId },
+            data: { credential_hash: newHash }
+        });
+
+        // Consume the token so it can't be used again
+        await redisClient.del(`reset:${token}`);
+
+        res.status(200).json({ status: 'Password has been successfully reset.' });
+    } catch (err) {
+        console.error('Execute password reset error:', err);
+        res.status(500).json({ fault: 'Internal error resetting password.' });
     }
 };
 

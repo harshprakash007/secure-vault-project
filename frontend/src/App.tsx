@@ -10,6 +10,8 @@ import ProtectedRoute from './components/ProtectedRoute';
 import DownloadPage from './pages/DownloadPage';
 import VerifyEmail from './pages/VerifyEmail';
 import Account from './pages/Account';
+import ForgotPassword from './pages/ForgotPassword';
+import ResetPassword from './pages/ResetPassword';
 
 const App: React.FC = () => {
   return (
@@ -23,6 +25,8 @@ const App: React.FC = () => {
     <Route path="/auth/identify" element={<Login />} />
     <Route path="/auth/provision" element={<Register />} />
     <Route path="/auth/challenge" element={<VerifyOTP />} />
+    <Route path="/forgot-password" element={<ForgotPassword />} />
+    <Route path="/reset-password/:token" element={<ResetPassword />} />
     <Route path="/download/:id" element={<DownloadPage />} />
     <Route path="/ticket/:ticketId" element={<DownloadPage />} />
     <Route path="/verify/:token" element={<VerifyEmail />} />

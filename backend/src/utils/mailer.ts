@@ -64,3 +64,27 @@ export const sendMfaOtpEmail = async (recipientEmail: string, otpCode: string): 
         `,
     });
 };
+
+export const sendPasswordResetEmail = async (recipientEmail: string, token: string): Promise<void> => {
+    const resetUrl = `${process.env.FRONTEND_URL}/reset-password/${token}`;
+
+    if (process.env.EMAIL_USER === 'your_email@gmail.com' || !process.env.EMAIL_USER) {
+        console.log(`\n\n[MOCK EMAIL] Password Reset Link for ${recipientEmail}:\n${resetUrl}\n\n`);
+        return;
+    }
+
+    await transporter.sendMail({
+        from: `"Secure Vault" <${process.env.EMAIL_USER}>`,
+        to: recipientEmail,
+        subject: "Reset Your Secure Vault Password",
+        text: `You requested a password reset. Click here to reset: ${resetUrl}`,
+        html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+        <h2>Password Reset Request</h2>
+        <p>You requested to reset your Secure Vault password. Click the button below to set a new password.</p>
+        <a href="${resetUrl}" style="display: inline-block; padding: 10px 20px; background-color: #dc3545; color: white; text-decoration: none; border-radius: 5px; margin: 15px 0;">Reset Password</a>
+        <p style="color: #666; font-size: 14px;">This link will expire in 15 minutes. If you did not request this, you can safely ignore this email.</p>
+        </div>
+        `,
+    });
+};

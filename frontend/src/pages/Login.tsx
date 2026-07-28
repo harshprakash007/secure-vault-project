@@ -86,7 +86,10 @@ const Login = () => {
     />
     </div>
     <div>
-    <label className="block text-[11px] font-bold tracking-widest text-slate-400 uppercase mb-2">Password</label>
+    <div className="flex justify-between items-center mb-2">
+      <label className="block text-[11px] font-bold tracking-widest text-slate-400 uppercase">Password</label>
+      <Link to="/forgot-password" className="text-[11px] font-bold text-cyan-500 hover:text-cyan-400">Forgot Password?</Link>
+    </div>
     <input
     type="password"
     placeholder="••••••••"

@@ -10,12 +10,13 @@ import {
     renewSession,
     terminateSession,
     googleCallback,
-    deleteAccount
+    deleteAccount,
+    requestPasswordReset,
+    executePasswordReset
 } from '../controllers/authController';
 
 const identityRouter: Router = Router();
 
-// --- Local Identity & Verification ---
 identityRouter.post('/provision', provisionAccount);
 identityRouter.get('/verify/:token', verifyEmail);
 identityRouter.post('/initiate', initiateSession);
@@ -24,7 +25,10 @@ identityRouter.post('/renew', renewSession);
 identityRouter.post('/terminate', enforceActiveSession, terminateSession);
 identityRouter.delete('/account', enforceActiveSession, deleteAccount);
 
-// --- Google OAuth 2.0 ---
+// --- Password Reset ---
+identityRouter.post('/forgot-password', requestPasswordReset);
+identityRouter.post('/reset-password', executePasswordReset);
+
 identityRouter.get('/google', (req, res, next) => {
     if (!process.env.GOOGLE_CLIENT_ID || process.env.GOOGLE_CLIENT_ID === 'your_google_client_id') {
         return res.redirect(`${process.env.FRONTEND_URL}/login?error=oauth_not_configured`);
