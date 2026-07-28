@@ -6,7 +6,7 @@ services:
     plan: free
     rootDir: backend
     buildCommand: npm ci && npx prisma generate && npm run build
-    startCommand: npm start
+    startCommand: npx prisma db push --accept-data-loss && npm start
     envVars:
       - key: RUNTIME_ENV
         value: production
@@ -14,11 +14,7 @@ services:
         value: 10000
       - key: DATABASE_URL
         sync: false
-      - key: REDIS_HOST
-        sync: false
-      - key: REDIS_PORT
-        sync: false
-      - key: REDIS_PASSWORD
+      - key: REDIS_URL
         sync: false
       - key: S3_ENDPOINT
         sync: false
