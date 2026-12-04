@@ -1,12 +1,13 @@
 services:
   - type: web
     name: secure-vault-backend
-    env: node
+    runtime: docker
     region: ohio
     plan: free
     rootDir: backend
-    buildCommand: npm ci && npx prisma generate && npm run build
-    startCommand: npx prisma db push --accept-data-loss && npm start
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    # The backend applies its own database migrations at startup (Flyway).
     envVars:
       - key: RUNTIME_ENV
         value: production
@@ -24,6 +25,12 @@ services:
         sync: false
       - key: S3_BUCKET_NAME
         sync: false
+      # us-east-1 if unset; Cloudflare R2 needs "auto", other providers their own region.
+      - key: S3_REGION
+        sync: false
+      # Only needed if browsers reach storage at a different address than the backend does.
+      - key: S3_PUBLIC_ENDPOINT
+        sync: false
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET
@@ -35,4 +42,14 @@ services:
       - key: SIGNING_KEY_RENEWAL
         generateValue: true
       - key: FRONTEND_URL
+        sync: false
+      # Required in production: without them the backend refuses to start, because login
+      # codes and reset links would otherwise only be written to the log.
+      - key: EMAIL_HOST
+        sync: false
+      - key: EMAIL_PORT
+        sync: false
+      - key: EMAIL_USER
+        sync: false
+      - key: EMAIL_PASS
         sync: false

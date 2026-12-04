@@ -1,0 +1,95 @@
+# Every setting comes from the environment (twelve-factor). The names are the same
+# ones the Express version used, so docker-compose.yml and render.yaml keep working.
+# DATABASE_URL and REDIS_URL are turned into Spring's own settings by
+# EnvironmentUrlPostProcessor (config/), because they are URLs, not JDBC settings.
+
+server:
+  port: ${SERVICE_PORT:5000}
+  # X-Forwarded-For is read in one place only, RequestInfo.clientAddress, trusting exactly
+  # vault.trusted-proxy-hops proxies. Tomcat's own handling (which trusts every private
+  # address) stays off, so a client cannot pick its own address through a private hop.
+  forward-headers-strategy: none
+  shutdown: graceful
+  tomcat:
+    threads:
+      # Fits a 512 MB host: each thread has a stack, and work beyond this waits in the queue.
+      max: 50
+  error:
+    whitelabel:
+      enabled: false
+
+spring:
+  application:
+    name: vault-service
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  jpa:
+    open-in-view: false        # no lazy loading in controllers: every query happens inside a service
+    hibernate:
+      ddl-auto: validate       # Flyway owns the schema; Hibernate only checks the entities match it
+      naming:
+        # Use the column names exactly as written in @Column (Prisma's snake_case names).
+        physical-strategy: org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC       # the timestamp columns have no time zone: they hold UTC
+  flyway:
+    baseline-on-migrate: true  # a database made by "prisma db push" counts as version 1
+    baseline-version: 1
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6380}
+      password: ${REDIS_PASSWORD:}
+      timeout: 2s
+  autoconfigure:
+    # No username/password login exists, so no default in-memory user is created.
+    exclude: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+vault:
+  runtime-env: ${RUNTIME_ENV:development}
+  signing-key-primary: ${SIGNING_KEY_PRIMARY:}
+  signing-key-renewal: ${SIGNING_KEY_RENEWAL:}
+  frontend-url: ${FRONTEND_URL:http://localhost:5173}
+  backend-url: ${BACKEND_URL:http://localhost:5000}
+  rate-limits: true
+  auth-rate-limit: ${AUTH_RATE_LIMIT:30}
+  sweeper: true
+  trusted-proxy-hops: ${TRUSTED_PROXY_HOPS:1}
+  # Argon2 hashes allowed to run at once; each needs 64 MiB. 1 fits a 512 MB host.
+  max-concurrent-hashes: ${MAX_CONCURRENT_HASHES:1}
+  # Production refuses to start without email settings unless this is true: otherwise
+  # login codes and reset links would only be written to the log.
+  allow-mock-email: ${ALLOW_MOCK_EMAIL:false}
+  limits:
+    max-upload-bytes: ${MAX_UPLOAD_BYTES:2000000000}
+    max-account-bytes: ${MAX_ACCOUNT_BYTES:10000000000}
+    max-assets-per-account: ${MAX_ASSETS_PER_ACCOUNT:50}
+    renewal-grace-ms: ${RENEWAL_GRACE_MS:10000}
+  storage:
+    endpoint: ${S3_ENDPOINT:http://localhost:9000}
+    public-endpoint: ${S3_PUBLIC_ENDPOINT:}
+    access-key: ${S3_ACCESS_KEY:minioadmin}
+    secret-key: ${S3_SECRET_KEY:minioadmin}
+    bucket: ${S3_BUCKET_NAME:vault-assets}
+    region: ${S3_REGION:us-east-1}
+  google:
+    client-id: ${GOOGLE_CLIENT_ID:}
+    client-secret: ${GOOGLE_CLIENT_SECRET:}
+
+logging:
+  level:
+    root: INFO
+    # Never log SQL parameter values: they include hashes and verifier hashes.
+    org.hibernate.orm.jdbc.bind: OFF

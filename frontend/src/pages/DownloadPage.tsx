@@ -8,23 +8,33 @@ import {
   Loader2,
   ShieldAlert
 } from "lucide-react";
-import networkClient from "../api/axios";
-import { decryptFileLocally } from "../utils/crypto";
+import networkClient, { AssetIndexResponse } from "../api/axios";
+import { decryptFile, decryptFileName, deriveAccess, saveBlobAs, MIN_PASSPHRASE_LENGTH } from "../utils/crypto";
+import { forgetLinkKey, linkKeyFromLocation, linkKeyFromText, recallLinkKey } from "../utils/linkKeys";
 
 // Define the shape of our status state
 type DownloadStatus = "idle" | "downloading" | "success" | "destroyed" | "error";
 
 const DownloadPage: React.FC = () => {
   const { id, ticketId } = useParams<{ id: string; ticketId: string }>();
-  const [pin, setPin] = useState<string>("");
+  const [passphrase, setPassphrase] = useState<string>("");
+  // The file key normally arrives in the link, after "#". It is never sent to the server.
+  const knownLinkKey = linkKeyFromLocation() ?? (id ? recallLinkKey(id) : null);
+  const [keyText, setKeyText] = useState<string>("");
   const [status, setStatus] = useState<DownloadStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string>("");
 
   const handleDownload = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
-    if (pin.length < 4) {
-      setErrorMessage("PIN must be at least 4 characters.");
+    if (passphrase.length < MIN_PASSPHRASE_LENGTH) {
+      setErrorMessage(`The passphrase has at least ${MIN_PASSPHRASE_LENGTH} characters.`);
+      return;
+    }
+
+    const linkKey = knownLinkKey ?? linkKeyFromText(keyText);
+    if (!linkKey) {
+      setErrorMessage("This link is missing the file key (the part after #k=). Paste the full share link below.");
       return;
     }
 
@@ -32,70 +42,55 @@ const DownloadPage: React.FC = () => {
     setErrorMessage("");
 
     try {
+      // 1. Get the file's public salt: from the ticket, or from the owner's own file list.
+      let saltHex: string;
+      if (ticketId) {
+        const params = await networkClient.get(`/assets/ticket/${ticketId}`);
+        saltHex = params.data.crypto_salt;
+      } else {
+        const index = await networkClient.get<AssetIndexResponse>("/assets/index");
+        const asset = index.data.assets.find((candidate) => candidate.id === id);
+        if (!asset) {
+          setStatus("destroyed");
+          setErrorMessage("File not found. It may have already been downloaded and destroyed.");
+          return;
+        }
+        saltHex = asset.crypto_salt;
+      }
+
+      // 2. Turn the passphrase into the key (kept here) and the verifier (sent to the server).
+      const { key, verifierHex } = await deriveAccess(passphrase, saltHex, linkKey);
+
       const endpoint = ticketId
       ? `/assets/ticket/download/${ticketId}`
       : `/assets/download/${id}`;
+      const response = await networkClient.post(endpoint, { access_verifier: verifierHex });
+      const { downloadUrl, crypto_iv: ivHex, encrypted_filename, filename_iv } = response.data;
 
-      const response = await networkClient.post(
-        endpoint,
-        { pin }
-      );
+      // 3. Fetch the encrypted file straight from storage and decrypt it in the browser.
+      const storageResponse = await fetch(downloadUrl);
+      if (!storageResponse.ok) throw new Error("Failed to fetch file from storage");
+      const decryptedBlob = await decryptFile(await storageResponse.blob(), key, ivHex);
 
-      const { downloadUrl, crypto_iv: ivHex, crypto_salt: saltHex, original_filename: filename } = response.data;
-
-      // Fetch the binary file directly from S3 using the Presigned URL
-      const s3Response = await fetch(downloadUrl);
-      if (!s3Response.ok) throw new Error('Failed to fetch file from S3');
-      const arrayBuffer = await s3Response.arrayBuffer();
-
-      // Decrypt the file locally using the same Web Crypto pipeline
-      const decryptedBuffer = await decryptFileLocally(
-        arrayBuffer,
-        pin,
-        ivHex,
-        saltHex
-      );
-
-      const blob = new Blob([decryptedBuffer], { type: 'application/octet-stream' });
-      const blobUrl = window.URL.createObjectURL(blob);
-
-      const link = document.createElement("a");
-      link.href = blobUrl;
-      link.setAttribute("download", filename);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-
-      window.URL.revokeObjectURL(blobUrl);
-
+      saveBlobAs(decryptedBlob, await decryptFileName(encrypted_filename, filename_iv, linkKey));
+      if (id) forgetLinkKey(id);
       setStatus("success");
     } catch (error: any) {
-      if (error.response && error.response.data instanceof ArrayBuffer) {
-        const decoder = new TextDecoder('utf-8');
-        const textError = decoder.decode(error.response.data);
-        try {
-          const jsonError = JSON.parse(textError);
+      const httpStatus: number | undefined = error.response?.status;
+      const fault: string | undefined = error.response?.data?.fault;
 
-          if (error.response.status === 401) {
-            setStatus("error");
-            setErrorMessage(jsonError.fault || "Incorrect PIN.");
-          } else if (
-            error.response.status === 403 ||
-            error.response.status === 404
-          ) {
-            setStatus("destroyed");
-            setErrorMessage(jsonError.fault || "File no longer available.");
-          } else {
-            setStatus("error");
-            setErrorMessage("An unexpected error occurred.");
-          }
-        } catch {
-          setStatus("error");
-          setErrorMessage("Failed to decrypt. The file may be corrupted.");
-        }
+      if (httpStatus === 401 || httpStatus === 400) {
+        setStatus("error");
+        setErrorMessage(fault || "Incorrect passphrase.");
+      } else if (httpStatus === 403 || httpStatus === 404 || httpStatus === 410) {
+        setStatus("destroyed");
+        setErrorMessage(fault || "File no longer available.");
+      } else if (httpStatus) {
+        setStatus("error");
+        setErrorMessage(fault || "An unexpected error occurred.");
       } else {
         setStatus("error");
-        setErrorMessage("Network error connecting to the server.");
+        setErrorMessage("Download or decryption failed. Please try again within 5 minutes.");
       }
     }
   };
@@ -117,7 +112,7 @@ const DownloadPage: React.FC = () => {
       <div className="p-4 mt-8 text-xs font-bold tracking-widest text-emerald-400 uppercase bg-emerald-950/40 border border-emerald-900/50 rounded-xl shadow-inner">
       <span className="flex items-center justify-center gap-2">
       <CheckCircle size={14} />
-      File Deleted from Server
+      Destroyed on the server within 5 minutes
       </span>
       </div>
       </div>
@@ -144,7 +139,7 @@ const DownloadPage: React.FC = () => {
     );
   }
 
-  // View 3: Default PIN Entry Screen
+  // View 3: Default passphrase entry screen
   return (
     <div className="flex flex-1 items-center justify-center bg-slate-950 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-950/40 via-slate-950 to-slate-950 p-4 min-h-screen relative overflow-hidden">
 
@@ -162,7 +157,7 @@ const DownloadPage: React.FC = () => {
     SECURE<span className="text-cyan-400">DOWNLOAD</span>
     </h1>
     <p className="mt-2 text-sm text-slate-400 font-medium tracking-wide">
-    This file is encrypted. Please enter the PIN to unlock it.
+    This file is encrypted. Enter the passphrase to unlock it.
     </p>
     </div>
 
@@ -177,18 +172,31 @@ const DownloadPage: React.FC = () => {
     <div>
     <input
     type="password"
-    value={pin}
-    onChange={(e) => setPin(e.target.value)}
-    placeholder="••••"
-    className="w-full px-4 py-4 text-3xl text-center tracking-[0.75em] font-mono text-cyan-400 bg-slate-950/50 border border-slate-700/50 rounded-xl focus:outline-none focus:ring-1 focus:ring-cyan-500/50 focus:border-cyan-500/50 transition-all shadow-inner"
+    value={passphrase}
+    onChange={(e) => setPassphrase(e.target.value)}
+    placeholder="Passphrase"
+    className="w-full px-4 py-4 text-xl text-center font-mono text-cyan-400 bg-slate-950/50 border border-slate-700/50 rounded-xl focus:outline-none focus:ring-1 focus:ring-cyan-500/50 focus:border-cyan-500/50 transition-all shadow-inner"
     disabled={status === "downloading"}
     autoFocus
     />
     </div>
 
+    {!knownLinkKey && (
+      <div>
+      <input
+      type="text"
+      value={keyText}
+      onChange={(e) => setKeyText(e.target.value)}
+      placeholder="Full share link or file key"
+      className="w-full px-4 py-3 text-sm text-center font-mono text-cyan-400 bg-slate-950/50 border border-slate-700/50 rounded-xl focus:outline-none focus:ring-1 focus:ring-cyan-500/50 focus:border-cyan-500/50 transition-all shadow-inner"
+      disabled={status === "downloading"}
+      />
+      </div>
+    )}
+
     <button
     type="submit"
-    disabled={status === "downloading" || pin.length < 4}
+    disabled={status === "downloading" || passphrase.length < MIN_PASSPHRASE_LENGTH}
     className="flex items-center justify-center w-full px-4 py-3.5 text-white bg-gradient-to-r from-indigo-600 to-cyan-600 rounded-xl hover:from-indigo-500 hover:to-cyan-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 font-bold tracking-widest uppercase transition-all shadow-[0_0_20px_-5px_rgba(6,182,212,0.5)] disabled:opacity-50 disabled:cursor-not-allowed"
     >
     {status === "downloading" ? (

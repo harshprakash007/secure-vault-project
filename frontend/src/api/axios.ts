@@ -17,12 +17,16 @@ export interface ApiFault {
 // 3. Define your core data models
 export interface VaultAsset {
   id: string;
-  owner_id: string;
-  original_filename: string;
-  s3_object_key: string;
+  /** The file name, encrypted in the browser. Only someone with the file's link key can read it. */
+  encrypted_filename: string;
+  filename_iv: string;
+  /** Size of the encrypted file in storage. */
+  size_bytes: number;
+  /** Public salt, needed to turn the passphrase into the key and the verifier. */
+  crypto_salt: string;
   uploaded_at: string; // Serialized as a string over JSON
   failed_attempts: number;
-  size_bytes?: number;
+  burn_after: string | null;
   _count?: {
     access_tickets: number;
   };
@@ -53,11 +57,13 @@ networkClient.interceptors.response.use(
       return Promise.reject(networkFault);
     }
 
-    const isPublicDownload =
-      originalConfig.url?.includes("/ticket/download/") ||
+    // A 401 from a download means "wrong passphrase", and ticket routes need
+    // no session at all, so neither should trigger a session renewal.
+    const isDownloadOrTicket =
+      originalConfig.url?.includes("/assets/ticket/") ||
       originalConfig.url?.includes("/download/");
 
-    if (isPublicDownload) {
+    if (isDownloadOrTicket) {
       return Promise.reject(networkFault); // Just pass the error to the component
     }
 
