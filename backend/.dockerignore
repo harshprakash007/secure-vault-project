@@ -1,7 +1,4 @@
-node_modules
-dist
+target
+*.iml
+.idea
 .env
-*.log
-.git
-__tests__
-jest.config.js

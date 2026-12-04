@@ -13,30 +13,13 @@ backend/.env
 frontend/.env
 
 # =========================
-# User Data & Vault Storage (CRITICAL)
-# =========================
-backend/uploads/
-backend/temp/
-uploads/
-temp/
-
-# =========================
 # Build Outputs & Caches
 # =========================
 dist/
 build/
-frontend/dist/
-backend/dist/
 .vite/
 *.tsbuildinfo
 .eslintcache
-
-# =========================
-# Database (Local Testing)
-# =========================
-*.db
-*.db-journal
-*.sqlite3
 
 # =========================
 # System, IDEs, & Logs
@@ -49,3 +32,4 @@ yarn-debug.log*
 yarn-error.log*
 .vscode/
 .idea/
+target/
