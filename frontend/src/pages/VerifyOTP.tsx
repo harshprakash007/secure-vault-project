@@ -20,12 +20,12 @@ const VerifyOTP: React.FC = () => {
   const handleVerify = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     try {
-      const response = await networkClient.post('/identity/finalize', {
+      const response = await networkClient.post<{ identity: { identifier: string; claim: string } }>('/identity/finalize', {
         referenceClaim: email,
         challengeResponse: otp
       });
       sessionStorage.removeItem('pending_mfa_claim');
-      establishSession(response.data.identity);
+      establishSession({ isAuthenticated: true, ...response.data.identity });
     } catch (err) {
       const axiosError = err as AxiosError<ApiFault>;
       setError(axiosError.response?.data?.fault || 'Invalid verification code');

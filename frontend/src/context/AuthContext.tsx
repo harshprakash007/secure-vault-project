@@ -5,7 +5,9 @@ import { useNavigate } from "react-router-dom";
 // 1. Define the shape of the user profile state
 export interface ProfilePayload {
   isAuthenticated: boolean;
-  [key: string]: any;
+  // Sent by POST /identity/finalize; absent after a silent renewal on page load
+  identifier?: string;
+  claim?: string;
 }
 
 // 2. Define the shape of the context value exposed to consumers

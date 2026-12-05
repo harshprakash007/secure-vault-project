@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Lock, Loader2, CheckCircle } from 'lucide-react';
-import networkClient from '../api/axios';
+import { AxiosError } from 'axios';
+import networkClient, { ApiFault } from '../api/axios';
 import { toast } from 'react-hot-toast';
 
 const ResetPassword = () => {
@@ -32,8 +33,8 @@ const ResetPassword = () => {
       setIsSuccess(true);
       toast.success('Password successfully reset!');
       setTimeout(() => navigate('/auth/identify'), 3000);
-    } catch (err: any) {
-      toast.error(err.response?.data?.fault || 'Failed to reset password. The link may have expired.');
+    } catch (err) {
+      toast.error((err as AxiosError<ApiFault>).response?.data?.fault || 'Failed to reset password. The link may have expired.');
     } finally {
       setIsSubmitting(false);
     }

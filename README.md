@@ -178,6 +178,7 @@ mvn verify                  # 99 tests; they start their own Postgres, Redis and
 cd ../frontend
 npm ci
 npm test                    # 11 tests of the encryption code
+npm run typecheck           # strict TypeScript check
 ```
 
 The backend tests need Java 21, Maven and a running Docker (Testcontainers starts throwaway

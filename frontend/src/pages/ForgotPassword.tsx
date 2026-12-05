@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Mail, Loader2, ArrowLeft } from 'lucide-react';
-import networkClient from '../api/axios';
+import { AxiosError } from 'axios';
+import networkClient, { ApiFault } from '../api/axios';
 import { toast } from 'react-hot-toast';
 
 const ForgotPassword = () => {
@@ -18,8 +19,8 @@ const ForgotPassword = () => {
       await networkClient.post('/identity/forgot-password', { email });
       setIsSent(true);
       toast.success('If an account exists, a reset link was sent.');
-    } catch (err: any) {
-      toast.error(err.response?.data?.fault || 'Failed to send reset link.');
+    } catch (err) {
+      toast.error((err as AxiosError<ApiFault>).response?.data?.fault || 'Failed to send reset link.');
     } finally {
       setIsSubmitting(false);
     }

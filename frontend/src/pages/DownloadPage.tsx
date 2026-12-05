@@ -8,7 +8,8 @@ import {
   Loader2,
   ShieldAlert
 } from "lucide-react";
-import networkClient, { AssetIndexResponse } from "../api/axios";
+import { AxiosError } from "axios";
+import networkClient, { ApiFault, AssetIndexResponse } from "../api/axios";
 import { decryptFile, decryptFileName, deriveAccess, saveBlobAs, MIN_PASSPHRASE_LENGTH } from "../utils/crypto";
 import { forgetLinkKey, linkKeyFromLocation, linkKeyFromText, recallLinkKey } from "../utils/linkKeys";
 
@@ -75,9 +76,10 @@ const DownloadPage: React.FC = () => {
       saveBlobAs(decryptedBlob, await decryptFileName(encrypted_filename, filename_iv, linkKey));
       if (id) forgetLinkKey(id);
       setStatus("success");
-    } catch (error: any) {
-      const httpStatus: number | undefined = error.response?.status;
-      const fault: string | undefined = error.response?.data?.fault;
+    } catch (error) {
+      const response = (error as AxiosError<ApiFault>).response;
+      const httpStatus: number | undefined = response?.status;
+      const fault: string | undefined = response?.data?.fault;
 
       if (httpStatus === 401 || httpStatus === 400) {
         setStatus("error");

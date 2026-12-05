@@ -116,7 +116,7 @@ const Dashboard = () => {
 
     try {
       // Determine the folder name from the relative path
-      const firstPath = (folderFiles[0] as any).webkitRelativePath || folderFiles[0].name;
+      const firstPath = folderFiles[0].webkitRelativePath || folderFiles[0].name;
       const folderName = firstPath.split('/')[0] || 'folder';
 
       toast.loading(`Zipping ${folderFiles.length} files from "${folderName}"...`, { id: 'zip-progress' });
@@ -124,7 +124,7 @@ const Dashboard = () => {
       // Zip all files in-browser using JSZip
       const zip = new JSZip();
       for (const file of folderFiles) {
-        const relativePath = (file as any).webkitRelativePath || file.name;
+        const relativePath = file.webkitRelativePath || file.name;
         const arrayBuffer = await file.arrayBuffer();
         zip.file(relativePath, arrayBuffer);
       }
@@ -359,7 +359,8 @@ const Dashboard = () => {
     ref={folderInputRef}
     onChange={handleFolderSelect}
     className="hidden"
-    {...({ webkitdirectory: '', directory: '' } as any)}
+    webkitdirectory=""
+    directory=""
     />
 
     <button

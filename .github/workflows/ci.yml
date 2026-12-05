@@ -39,6 +39,10 @@ jobs:
         working-directory: ./frontend
         run: npm ci
 
+      - name: Type-check the frontend (strict)
+        working-directory: ./frontend
+        run: npm run typecheck
+
       - name: Run frontend encryption tests
         working-directory: ./frontend
         run: npm test
