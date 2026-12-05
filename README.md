@@ -69,6 +69,9 @@ link key ───────────┘     ├──► encryption key   
   five minutes later by a cleanup job. The schedule is stored in the database, so a server restart
   does not cancel it.
 - **Only the owner, or someone holding a share ticket, can attempt a download.**
+- **Only this site's own scripts can run on the page.** The frontend is served with a
+  Content-Security-Policy (`script-src 'self'`), so script injected into the page cannot run
+  and read keys or passphrases. The page loads nothing from other sites.
 
 ## What it does not protect against
 
@@ -98,6 +101,11 @@ link key ───────────┘     ├──► encryption key   
   accepted, so two browser tabs renewing at the same moment both succeed.)
 - Logout revokes that login's tokens. A password reset or account deletion revokes every token
   the account has. Revocation state is kept in Redis.
+- Email verification and password reset links are stored only as their SHA-256, so someone who
+  reads the database or Redis gets no usable links.
+- Signing up with an address that already has an account says so. That tells anyone whether an
+  address is registered, a common trade-off for clearer sign-up; the rate limiter slows down
+  checking many addresses.
 - Optional Google sign-in.
 - Rate limits are stored in Redis, so they hold across several backend instances.
 
@@ -165,7 +173,7 @@ the way keys are derived has changed, and the server never held anything that co
 
 ```bash
 cd backend
-mvn verify                  # 94 tests; they start their own Postgres, Redis and MinIO in Docker
+mvn verify                  # 99 tests; they start their own Postgres, Redis and MinIO in Docker
 
 cd ../frontend
 npm ci
@@ -183,7 +191,9 @@ rotate and a replayed one ends the login, and logout, password reset and account
 revoke tokens. Further tests check that password hashes and session tokens made by the
 earlier Express version still work, the security headers, CORS, the rate limiter (including
 attempts to dodge it with encoded paths or forged `X-Forwarded-For` entries), letter case in
-email addresses, parallel confirms against the account limits, and Google sign-in.
+email addresses, parallel confirms against the account limits, Google sign-in, that
+verification and reset links are stored only as hashes, and that only the frontend's own
+address is allowed by CORS in production.
 
 With the whole stack running in Docker, a browser test drives the real app end to end:
 
@@ -197,11 +207,15 @@ E2E_LOG_COMMAND='docker compose -f ../docker-compose.yml logs --no-color backend
 It signs up, logs in with the emailed code, uploads three files (one of 20 MB, sent in parts),
 downloads and compares them byte for byte, uses share links from a browser with no account,
 triggers the three-attempt destruction, and checks that the passphrase, the link keys and the
-file names never appear in any request the browser sends.
+file names never appear in any request the browser sends. It also checks that the page and its
+scripts carry the Content-Security-Policy and that the policy blocked nothing the app needs.
 
 ## Deploying
 
-- **Frontend:** build `frontend/` and set `VITE_API_BASE` to the backend's `/api` URL.
+- **Frontend:** build `frontend/` and set `VITE_API_BASE` to the backend's `/api` URL. On
+  Vercel, `frontend/vercel.json` sets the security headers and the single-page-app rewrite
+  (the Vercel project's root directory must be `frontend`); in Docker, Nginx sets the same
+  headers.
 - **Backend:** `render.yaml` describes a Render service built from `backend/Dockerfile`. It needs `DATABASE_URL`, `REDIS_URL`,
   the S3 settings, both signing keys, `FRONTEND_URL` and the `EMAIL_*` settings (in production
   the backend refuses to start without email, since login codes would otherwise only reach the

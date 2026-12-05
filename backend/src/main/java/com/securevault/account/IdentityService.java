@@ -72,8 +72,9 @@ public class IdentityService {
         if (accounts.findByEmailIgnoreCase(email).isPresent()) {
             throw ApiException.conflict("Identity claim already registered");
         }
+        // Only the token's SHA-256 is stored, so a leaked database gives no usable links.
         String verificationToken = Crypto.randomHex(32);
-        Account account = Account.local(email, passwords.encode(password), verificationToken,
+        Account account = Account.local(email, passwords.encode(password), Crypto.sha256Hex(verificationToken),
                 Instant.now().plus(Limits.VERIFICATION_TTL));
         try {
             accounts.saveAndFlush(account);
@@ -85,7 +86,7 @@ public class IdentityService {
     }
 
     public void verifyEmail(String token) {
-        Account account = accounts.findByVerificationToken(token)
+        Account account = accounts.findByVerificationToken(Crypto.sha256Hex(token))
                 .orElseThrow(() -> ApiException.badRequest("State mismatch: Invalid or expired verification token."));
         if (account.getTokenExpiresAt() != null && Instant.now().isAfter(account.getTokenExpiresAt())) {
             throw ApiException.forbidden("Verification validity window expired. Please request a new link.");
@@ -218,14 +219,19 @@ public class IdentityService {
         if (account.isEmpty() || "google".equals(account.get().getAuthProvider())) {
             return;
         }
+        // Only the token's SHA-256 is stored, so reading Redis gives no usable reset links.
         String resetToken = Crypto.randomHex(32);
-        redis.opsForValue().set("reset:" + resetToken, account.get().getId(), Limits.RESET_TTL);
+        redis.opsForValue().set(resetKey(resetToken), account.get().getId(), Limits.RESET_TTL);
         mail.sendPasswordResetEmail(account.get().getEmailAddress(), resetToken);
+    }
+
+    static String resetKey(String token) {
+        return "reset:" + Crypto.sha256Hex(token);
     }
 
     public void resetPassword(String token, String newPassword) {
         // Read and delete in one step (GETDEL), so a reset link works exactly once.
-        String accountId = redis.opsForValue().getAndDelete("reset:" + token);
+        String accountId = redis.opsForValue().getAndDelete(resetKey(token));
         if (accountId == null) {
             throw ApiException.badRequest("Invalid or expired password reset token.");
         }

@@ -114,11 +114,17 @@ public class SecurityConfig {
         return http.build();
     }
 
-    /** Only the frontend may send credentialed requests and read the answers. */
-    private static CorsConfigurationSource corsConfiguration(VaultProperties properties) {
-        List<String> origins = new ArrayList<>(List.of("http://localhost:5173", "http://127.0.0.1:5173"));
+    /**
+     * Only the frontend may send credentialed requests and read the answers. The Vite dev
+     * server's addresses are allowed too, but never in production.
+     */
+    static CorsConfigurationSource corsConfiguration(VaultProperties properties) {
+        List<String> origins = new ArrayList<>();
         if (properties.frontendUrl() != null && !properties.frontendUrl().isBlank()) {
-            origins.add(0, properties.frontendUrl());
+            origins.add(properties.frontendUrl());
+        }
+        if (!properties.production()) {
+            origins.addAll(List.of("http://localhost:5173", "http://127.0.0.1:5173"));
         }
         CorsConfiguration cors = new CorsConfiguration();
         cors.setAllowedOrigins(origins);

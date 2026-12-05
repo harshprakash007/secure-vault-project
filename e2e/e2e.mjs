@@ -72,8 +72,25 @@ const record = (target) => (request) => {
 };
 page.on('request', record({ api: apiTraffic, storage: storageTraffic }));
 page.on('pageerror', error => console.log('PAGE ERROR', error.message));
+// Anything the Content-Security-Policy blocks shows up as a console error.
+const cspViolations = [];
+page.on('console', message => {
+  if (/Content Security Policy/i.test(message.text())) cspViolations.push(message.text());
+});
 
 try {
+  // 0. The page and its scripts are served with a Content-Security-Policy that only lets
+  //    this site's own scripts run, so injected script cannot read keys or passphrases.
+  const pageResponse = await fetch(BASE + '/');
+  const csp = pageResponse.headers.get('content-security-policy') || '';
+  check('the page is served with a script-src \'self\' Content-Security-Policy',
+    /(^|;)\s*script-src 'self'\s*(;|$)/.test(csp) && /frame-ancestors 'none'/.test(csp));
+  const scriptPath = (await pageResponse.text()).match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
+  const scriptResponse = await fetch(BASE + scriptPath);
+  check('static files keep the security headers too',
+    scriptResponse.headers.get('x-content-type-options') === 'nosniff'
+      && (scriptResponse.headers.get('content-security-policy') || '') === csp);
+
   // 1. Sign up and verify the email
   await page.goto(BASE + '/auth/provision');
   await page.getByPlaceholder('name@example.com').fill(email);
@@ -100,6 +117,9 @@ try {
   // 3. Upload: two small files, and one large enough to go up in parts
   const upload = async (file) => {
     await page.getByPlaceholder('At least 12 characters').fill(PASSPHRASE);
+    // Wait until React has taken the passphrase (the button is enabled from 12 characters),
+    // or the file can arrive while the page still sees an empty passphrase.
+    await page.locator('button:has-text("Select files"):not([disabled])').waitFor();
     await page.locator('input[type=file]').first().setInputFiles(file);
     await page.getByText(path.basename(file), { exact: true }).waitFor({ timeout: 120000 });
   };
@@ -198,6 +218,7 @@ try {
   check('the passphrase never appears in any request', !everything.includes(PASSPHRASE) && !everything.includes(encodeURIComponent(PASSPHRASE)));
   check('the file keys never appear in any request', linkKeys.every(key => !everything.includes(key)));
   check('the file names never appear in any request', !/large-video|shared-notes|doomed\.txt/.test(everything));
+  check('the Content-Security-Policy blocked nothing the app needs', cspViolations.length === 0, cspViolations[0] || '');
   check('downloads send only a 64-hex verifier', /"access_verifier":"[0-9a-f]{64}"/.test(everything) && !/"pin"\s*:/.test(everything));
 
   // 7. Sign out really ends the session

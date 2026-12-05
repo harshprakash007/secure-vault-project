@@ -1,10 +1,13 @@
 package com.securevault;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -15,7 +18,9 @@ import com.securevault.support.IntegrationTest;
 
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -331,6 +336,69 @@ class IdentityApiTest extends IntegrationTest {
             assertThat(anonymous().get("/api/identity/verify/" + mail.lastVerificationToken(email)).status())
                     .isEqualTo(403);
             assertThat(initiate(email, PASSWORD).status()).isEqualTo(403); // still unverified
+        }
+    }
+
+    @Nested
+    class StoredTokensAreOnlyHashes {
+
+        @Autowired
+        StringRedisTemplate redis;
+
+        private static String sha256Hex(String value) throws Exception {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8)));
+        }
+
+        @Test
+        void theDatabaseHoldsOnlyTheHashOfAVerificationToken() throws Exception {
+            String email = uniqueEmail();
+            assertThat(anonymous().post("/api/identity/provision",
+                    Map.of("identityClaim", email, "secretKey", PASSWORD)).status()).isEqualTo(201);
+            String token = mail.lastVerificationToken(email);
+
+            String stored = db.queryForObject(
+                    "select verification_token from \"Account\" where email_address = ?", String.class, email);
+            assertThat(stored).isNotEqualTo(token).isEqualTo(sha256Hex(token));
+            // The stored value itself is useless as a link.
+            assertThat(anonymous().get("/api/identity/verify/" + stored).status()).isEqualTo(400);
+            assertThat(anonymous().get("/api/identity/verify/" + token).status()).isEqualTo(200);
+        }
+
+        @Test
+        void redisHoldsOnlyTheHashOfAResetToken() throws Exception {
+            String email = createVerifiedAccount();
+            assertThat(anonymous().post("/api/identity/forgot-password", Map.of("email", email)).status()).isEqualTo(200);
+            String token = mail.lastResetToken(email);
+
+            assertThat(redis.hasKey("reset:" + token)).isFalse();
+            assertThat(redis.hasKey("reset:" + sha256Hex(token))).isTrue();
+            // Knowing the stored key does not help: it is not a reset token.
+            assertThat(anonymous().post("/api/identity/reset-password",
+                    Map.of("token", sha256Hex(token), "newPassword", "AnotherPass123")).status()).isEqualTo(400);
+            assertThat(anonymous().post("/api/identity/reset-password",
+                    Map.of("token", token, "newPassword", "AnotherPass123")).status()).isEqualTo(200);
+        }
+
+        @Test
+        void aVerificationLinkEmailedBeforeTheV3MigrationStillWorks() throws Exception {
+            String email = uniqueEmail();
+            assertThat(anonymous().post("/api/identity/provision",
+                    Map.of("identityClaim", email, "secretKey", PASSWORD)).status()).isEqualTo(201);
+            // Put the row back the way the old code stored it: the token itself.
+            String oldToken = randomHex(32);
+            db.update("update \"Account\" set verification_token = ? where email_address = ?", oldToken, email);
+
+            // Run the migration's own statement, limited to this one row.
+            String migration;
+            try (var in = getClass().getResourceAsStream("/db/migration/V3__hash_verification_tokens.sql")) {
+                migration = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            String statement = migration.replaceAll("(?m)^--.*$", "").trim();
+            statement = statement.substring(0, statement.lastIndexOf(';')) + " AND \"email_address\" = ?";
+            assertThat(db.update(statement, email)).isEqualTo(1);
+
+            assertThat(anonymous().get("/api/identity/verify/" + oldToken).status()).isEqualTo(200);
         }
     }
 
