@@ -208,7 +208,7 @@ cd frontend && npm ci && npm run dev                                       # htt
 cd backend
 npm ci && npx prisma generate
 npm run test:services       # throwaway Postgres, Redis and MinIO in Docker
-npm test                    # 124 tests
+npm test                    # 125 tests
 npm run test:services:stop
 
 cd ../frontend
@@ -263,7 +263,8 @@ scripts carry the Content-Security-Policy and that the policy blocked nothing th
   browsers use for the API, which is the page's address if `/api` is passed on) and the `EMAIL_*`
   settings. `RUNTIME_ENV` decides how strict the backend is: anything but `development` or `test`,
   also no value at all, means production. It then refuses to start if one of these settings is
-  missing or the storage key is MinIO's default. Set `S3_PUBLIC_ENDPOINT` only if
+  missing or the storage key is MinIO's default. In every mode it also refuses to start if it cannot
+  use Redis, and the last log line says why. Set `S3_PUBLIC_ENDPOINT` only if
   browsers reach storage at a different address than the backend does. `backend/Dockerfile` works
   on any other host.
 - **Check the client address after deploying.** The rate limiter counts per address, which it reads

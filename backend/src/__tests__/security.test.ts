@@ -4,7 +4,8 @@ import jwtProvider from 'jsonwebtoken';
 import request from 'supertest';
 import { createApp } from '../app';
 import { assertRequiredEnv, isProduction } from '../config/env';
-import redisClient from '../utils/redis';
+import Redis from 'ioredis';
+import redisClient, { assertRedisReachable } from '../utils/redis';
 import { closeConnections, createLoggedInUser } from './helpers';
 import { startTokenFamily } from '../utils/sessions';
 
@@ -196,6 +197,25 @@ describe('startup checks', () => {
         }
         production({ S3_SECRET_KEY: 'minioadmin' });
         expect(assertRequiredEnv).toThrow(/default/);
+    });
+
+    it('refuse a Redis that cannot be reached or turns the backend away, and say which', async () => {
+        await expect(assertRedisReachable()).resolves.toBeUndefined();
+
+        const quick = { maxRetriesPerRequest: 1, retryStrategy: () => 1 };
+        const nowhere = new Redis('redis://localhost:1', quick).on('error', () => undefined);
+        await expect(assertRedisReachable(nowhere, 2)).rejects.toThrow(/ECONNREFUSED.*REDIS_URL/);
+        nowhere.disconnect();
+
+        await redisClient.call('ACL', 'SETUSER', 'no-ping', 'on', 'nopass', '~*', '+@all', '-ping');
+        const { host, port } = redisClient.options;
+        const turnedAway = new Redis({ ...quick, host, port, username: 'no-ping', password: 'any' }).on('error', () => undefined);
+        try {
+            await expect(assertRedisReachable(turnedAway, 2)).rejects.toThrow(/NOPERM/);
+        } finally {
+            turnedAway.disconnect();
+            await redisClient.call('ACL', 'DELUSER', 'no-ping');
+        }
     });
 });
 
