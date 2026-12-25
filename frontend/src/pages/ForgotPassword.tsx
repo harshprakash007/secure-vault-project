@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { AxiosError } from 'axios';
 import networkClient, { ApiFault } from '../api/axios';
 import Button from '../components/Button';
-import EntryLayout from '../components/EntryLayout';
+import EntryLayout, { SIGN_IN_LINK } from '../components/EntryLayout';
 import Field from '../components/Field';
 import Notice from '../components/Notice';
 
@@ -34,17 +33,14 @@ const ForgotPassword = () => {
       <EntryLayout
         title="Check your email"
         intro={<>If <strong className="font-medium text-ink">{email}</strong> has an account, a link to set a new password is on its way.</>}
-      >
-        <p><Link to="/auth/identify" className="text-link">Back to sign in</Link></p>
-      </EntryLayout>
+        link={SIGN_IN_LINK}
+      />
     );
   }
 
   return (
-    <EntryLayout title="Reset your password" intro="We will email you a link to set a new one.">
-      {error && <Notice>{error}</Notice>}
-
-      <form onSubmit={handleSubmit} className="space-y-5">
+    <EntryLayout title="Reset your password" link={SIGN_IN_LINK}>
+      <form onSubmit={handleSubmit} className="space-y-4">
         <Field
           label="Email"
           type="email"
@@ -53,10 +49,9 @@ const ForgotPassword = () => {
           onChange={(e) => setEmail(e.target.value)}
           required
         />
-        <Button type="submit" isBusy={isSubmitting} className="w-full">Send the link</Button>
+        {error && <Notice>{error}</Notice>}
+        <Button type="submit" isBusy={isSubmitting} className="w-full">Email me a link</Button>
       </form>
-
-      <p><Link to="/auth/identify" className="text-link">Back to sign in</Link></p>
     </EntryLayout>
   );
 };

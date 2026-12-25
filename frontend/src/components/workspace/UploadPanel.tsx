@@ -20,13 +20,16 @@ const UploadPanel = () => {
 
   const isUploading = current !== null;
   const percent = Math.round((current?.fraction ?? 0) * 100);
-  const hasPassphrase = passphrase.length >= MIN_PASSPHRASE_LENGTH;
 
   const requirePassphrase = (): boolean => {
-    if (hasPassphrase) return true;
+    if (passphrase.length >= MIN_PASSPHRASE_LENGTH) return true;
     setPassphraseError(`Choose a passphrase of at least ${MIN_PASSPHRASE_LENGTH} characters first.`);
     passphraseRef.current?.focus();
     return false;
+  };
+
+  const pick = (input: React.RefObject<HTMLInputElement>) => {
+    if (requirePassphrase()) input.current?.click();
   };
 
   const take = async (upload: typeof uploadFiles, files: File[]) => {
@@ -65,76 +68,56 @@ const UploadPanel = () => {
       onDrop={handleDrop}
       className={`rounded-lg border bg-surface p-5 transition-colors sm:p-6 ${isDragging ? 'border-accent bg-accent-soft' : 'border-line'}`}
     >
-      <h2 id="send-a-file" className="text-xl font-semibold">Send a file</h2>
-      <p className="mt-1 text-muted [text-wrap:pretty]">
-        Choose a passphrase, then the files. Give the passphrase to the other person separately from the link.
-      </p>
+      <h1 id="send-a-file" className="text-2xl font-semibold">Send a file</h1>
 
-      <div className="mt-5 grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
-        <Field
-          ref={passphraseRef}
-          label="Passphrase"
-          type="password"
-          autoComplete="off"
-          value={passphrase}
-          onChange={(event) => { setPassphrase(event.target.value); setPassphraseError(''); }}
-          disabled={isUploading}
-          aside={
-            <span className={`text-sm ${hasPassphrase ? 'text-accent' : 'text-muted'}`}>
-              {hasPassphrase ? 'Long enough' : `At least ${MIN_PASSPHRASE_LENGTH} characters`}
-            </span>
-          }
-          error={passphraseError}
-        />
-        <div className="flex flex-col gap-3 min-[420px]:flex-row">
-          <Button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isUploading || !hasPassphrase}
-            className="flex-1 whitespace-nowrap"
+      <p role="status" className={current ? 'mt-4 font-medium' : 'sr-only'}>
+        {current && `${current.label}. Keep this tab open.`}
+      </p>
+      {current ? (
+        <div className="mt-2 flex items-center gap-4">
+          <div
+            role="progressbar"
+            aria-label="Upload progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent}
+            className="h-2 flex-1 overflow-hidden rounded-full bg-line"
           >
-            Select files
-          </Button>
-          {CAN_PICK_FOLDERS && (
-            <Button
-              variant="secondary"
-              onClick={() => folderInputRef.current?.click()}
-              disabled={isUploading || !hasPassphrase}
-              className="flex-1 whitespace-nowrap"
-            >
-              Select folder
-            </Button>
-          )}
+            <div className="h-full bg-accent transition-[width]" style={{ width: `${percent}%` }} />
+          </div>
+          <span aria-hidden="true" className="w-12 text-right tabular-nums">{percent}%</span>
+          <Button variant="secondary" onClick={cancel}>Cancel</Button>
         </div>
-      </div>
+      ) : (
+        <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_auto]">
+          <Field
+            ref={passphraseRef}
+            label="Passphrase"
+            type="password"
+            autoComplete="off"
+            value={passphrase}
+            onChange={(event) => { setPassphrase(event.target.value); setPassphraseError(''); }}
+            error={passphraseError}
+            hint={passphraseError ? undefined : `At least ${MIN_PASSPHRASE_LENGTH} characters. The other person needs it to open the file.`}
+          />
+          {/* The padding is the height of the label, so the buttons line up with the input. */}
+          <div className="md:pt-[1.875rem]">
+            <div className="flex flex-wrap gap-3">
+              <Button onClick={() => pick(fileInputRef)} className="flex-1 whitespace-nowrap">Upload files</Button>
+              {CAN_PICK_FOLDERS && (
+                <Button variant="secondary" onClick={() => pick(folderInputRef)} className="flex-1 whitespace-nowrap">
+                  Upload folder
+                </Button>
+              )}
+            </div>
+            <p className="mt-1.5 text-sm text-muted [@media(pointer:coarse)]:hidden">Or drop files here.</p>
+          </div>
+        </div>
+      )}
+      {message && <div className="mt-4"><Notice tone={message.tone}>{message.text}</Notice></div>}
 
       <input ref={fileInputRef} type="file" multiple hidden onChange={handlePick(uploadFiles)} />
       <input ref={folderInputRef} type="file" webkitdirectory="" directory="" hidden onChange={handlePick(uploadFolder)} />
-
-      <div className="mt-4">
-        {message && <Notice tone={message.tone}>{message.text}</Notice>}
-        <p role="status" className={current ? 'font-medium' : 'sr-only'}>
-          {current && `${current.label}. Keep this tab open.`}
-        </p>
-        {current && (
-          <div className="mt-2 flex items-center gap-4">
-            <div
-              role="progressbar"
-              aria-label="Upload progress"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={percent}
-              className="h-2 flex-1 overflow-hidden rounded-full bg-line"
-            >
-              <div className="h-full bg-accent transition-[width]" style={{ width: `${percent}%` }} />
-            </div>
-            <span aria-hidden="true" className="w-12 text-right tabular-nums">{percent}%</span>
-            <Button variant="secondary" onClick={cancel}>Cancel</Button>
-          </div>
-        )}
-        {!current && !message && (
-          <p className="text-sm text-muted [@media(pointer:coarse)]:hidden">You can also drop files anywhere in this box.</p>
-        )}
-      </div>
     </section>
   );
 };

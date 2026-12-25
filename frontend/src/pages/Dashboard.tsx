@@ -5,8 +5,9 @@ import networkClient, { ApiFault, AssetIndexResponse, TicketGenerationResponse, 
 import AppHeader from '../components/AppHeader';
 import Button from '../components/Button';
 import Notice from '../components/Notice';
-import DecryptDialog, { PendingGrant } from '../components/workspace/DecryptDialog';
 import DeleteDialog from '../components/workspace/DeleteDialog';
+import DownloadDialog, { PendingGrant } from '../components/workspace/DownloadDialog';
+import FileListSkeleton from '../components/workspace/FileListSkeleton';
 import FileRow from '../components/workspace/FileRow';
 import ShareLinkDialog from '../components/workspace/ShareLinkDialog';
 import UploadPanel from '../components/workspace/UploadPanel';
@@ -17,12 +18,12 @@ import { decryptFileName } from '../utils/crypto';
 import { recallLinkKey, shareLinkFor } from '../utils/linkKeys';
 
 type OpenDialog =
-  | { kind: 'decrypt' | 'delete'; asset: VaultAsset }
+  | { kind: 'download' | 'delete'; asset: VaultAsset }
   | { kind: 'link'; link: string }
   | null;
 
 const Dashboard = () => {
-  usePageTitle('Your files');
+  usePageTitle('Files');
   const now = useNow();
   const { changes } = useUpload();
 
@@ -64,7 +65,7 @@ const Dashboard = () => {
   const handleShare = async (assetId: string) => {
     const linkKey = recallLinkKey(assetId);
     if (!linkKey) {
-      toast.error('This browser no longer has the file\'s key, so it cannot make a share link.');
+      toast.error('Only the browser that uploaded this file can copy its link.');
       return;
     }
     try {
@@ -84,35 +85,32 @@ const Dashboard = () => {
       await fetchFiles();
     } catch (error) {
       console.error('Link generation failed:', error);
-      toast.error((error as AxiosError<ApiFault>).response?.data?.fault || 'Could not make a share link. Please try again.');
+      toast.error((error as AxiosError<ApiFault>).response?.data?.fault || 'Could not make a link. Check your connection and try again.');
     }
   };
 
   return (
     <>
       <AppHeader />
-      <main className="mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-10">
-        <h1 className="sr-only">Your files</h1>
+      <main className="page-width py-6 sm:py-8">
         <UploadPanel />
 
-        <section aria-labelledby="stored-files" className="mt-8 sm:mt-12">
-          <h2 id="stored-files" className="text-xl font-semibold">Stored files</h2>
+        <section aria-labelledby="your-files" className="mt-8">
+          <h2 id="your-files" className="text-xl font-semibold">Your files</h2>
 
           {listState === 'failed' && (
             <div className="mt-4 space-y-4">
-              <Notice>Your files could not be loaded. They are still stored.</Notice>
+              <Notice>Your files could not be loaded. Check your connection and try again.</Notice>
               <Button variant="secondary" onClick={fetchFiles}>Try again</Button>
             </div>
           )}
-          {listState === 'loading' && <p role="status" className="mt-4 text-muted">Loading your files…</p>}
+          {listState === 'loading' && <FileListSkeleton />}
           {listState === 'ready' && files.length === 0 && (
-            <p className="mt-2 max-w-prose text-muted">
-              Nothing stored. A file you upload stays here until someone downloads it, or for 24 hours.
-            </p>
+            <p className="mt-2 text-muted">Files you upload stay here until someone downloads them, for up to 24 hours.</p>
           )}
 
           {files.length > 0 && (
-            <ul className="mt-2">
+            <ul className="mt-1 divide-y divide-line">
               {files.map((file) => (
                 <li key={file.id}>
                   <FileRow
@@ -120,7 +118,7 @@ const Dashboard = () => {
                     name={fileNames[file.id]}
                     now={now}
                     onShare={() => handleShare(file.id)}
-                    onDecrypt={() => setDialog({ kind: 'decrypt', asset: file })}
+                    onDownload={() => setDialog({ kind: 'download', asset: file })}
                     onDelete={() => setDialog({ kind: 'delete', asset: file })}
                   />
                 </li>
@@ -130,8 +128,8 @@ const Dashboard = () => {
         </section>
       </main>
 
-      {dialog?.kind === 'decrypt' && (
-        <DecryptDialog
+      {dialog?.kind === 'download' && (
+        <DownloadDialog
           asset={dialog.asset}
           name={fileNames[dialog.asset.id]}
           pendingGrant={pendingGrant}

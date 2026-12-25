@@ -115,7 +115,7 @@ try {
   const upload = async (file) => {
     await page.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
     // The file must not arrive before React has taken the passphrase.
-    await page.locator('button:has-text("Select files"):enabled').waitFor();
+    await page.locator('button:has-text("Upload files"):enabled').waitFor();
     await page.locator('input[type=file]').first().setInputFiles(file);
     await page.getByRole('heading', { name: path.basename(file) }).waitFor({ timeout: 120000 });
   };
@@ -142,7 +142,7 @@ try {
     await route.continue().catch(() => {}); // it may have been cancelled meanwhile
   });
   await page.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
-  await page.locator('button:has-text("Select files"):enabled').waitFor();
+  await page.locator('button:has-text("Upload files"):enabled').waitFor();
   await page.locator('input[type=file]').first().setInputFiles(cancelledFile);
   await page.waitForRequest(/partNumber=2/);
   await page.getByRole('link', { name: 'Account' }).click();
@@ -160,7 +160,7 @@ try {
   await dialog.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
   const [download] = await Promise.all([
     page.waitForEvent('download', { timeout: 120000 }),
-    dialog.getByRole('button', { name: 'Decrypt and save' }).click(),
+    dialog.getByRole('button', { name: 'Download file' }).click(),
   ]);
   const savedLarge = path.join(tmp, 'downloaded-large.bin');
   await download.saveAs(savedLarge);
@@ -190,7 +190,7 @@ try {
   guest.on('request', record({ api: guestApi, storage: guestStorage }));
 
   await guest.goto(sharedLink.split('#')[0]);
-  await guest.getByLabel('Full share link or file key').waitFor({ timeout: 15000 });
+  await guest.getByLabel('Whole link').waitFor({ timeout: 15000 });
   check('a link without its key asks for the key and cannot proceed', true);
 
   await guest.goto('about:blank');
@@ -298,13 +298,14 @@ try {
 
   await page.getByRole('link', { name: 'Account' }).click();
   await page.getByText(email).waitFor();
-  await page.getByLabel('Your password', { exact: true }).fill('NotThePassword1');
-  await page.getByLabel('Type DELETE to confirm').fill('DELETE');
   await page.getByRole('button', { name: 'Delete account' }).click();
-  await page.getByText('That is not your password').waitFor({ timeout: 15000 });
+  await dialog.getByLabel('Your password', { exact: true }).fill('NotThePassword1');
+  await dialog.getByLabel('Type DELETE to confirm').fill('DELETE');
+  await dialog.getByRole('button', { name: 'Delete account' }).click();
+  await dialog.getByText('That is not your password').waitFor({ timeout: 15000 });
   check('deleting the account takes the password', true);
-  await page.getByLabel('Your password', { exact: true }).fill(PASSWORD);
-  await page.getByRole('button', { name: 'Delete account' }).click();
+  await dialog.getByLabel('Your password', { exact: true }).fill(PASSWORD);
+  await dialog.getByRole('button', { name: 'Delete account' }).click();
   await page.waitForURL('**/auth/identify');
   await logIn();
   await page.getByText('Wrong email or password').waitFor({ timeout: 15000 });

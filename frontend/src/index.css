@@ -55,7 +55,7 @@
         min-height: 100dvh;
     }
 
-    h1, h2, h3 {
+    h1, h2 {
         text-wrap: balance;
     }
 
@@ -80,6 +80,19 @@
 }
 
 @layer components {
+    .page-width {
+        @apply mx-auto w-full max-w-5xl px-4 sm:px-6;
+    }
+
+    /* Something that is ready within 300 ms should not flash a loading state first. */
+    .appear-late {
+        animation: appear 1ms 300ms backwards;
+    }
+
+    @keyframes appear {
+        from { opacity: 0; }
+    }
+
     .text-link {
         @apply font-medium text-accent underline decoration-accent/40 underline-offset-4 hover:decoration-accent;
     }

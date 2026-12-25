@@ -4,15 +4,16 @@ import toast from 'react-hot-toast';
 import networkClient, { ApiFault, VaultAsset } from '../../api/axios';
 import { deriveAccess, saveBlobAs, MIN_PASSPHRASE_LENGTH } from '../../utils/crypto';
 import { DownloadGrant, DownloadLost, GrantResponse, isStillValid, openGrantedDownload, toGrant } from '../../utils/download';
+import { downloadProgress } from '../../utils/format';
 import { forgetLinkKey, linkKeyFromText, recallLinkKey } from '../../utils/linkKeys';
 import Button from '../Button';
-import Dialog from '../Dialog';
+import Dialog, { DialogActions } from '../Dialog';
 import Field from '../Field';
 import Notice from '../Notice';
 
 export type PendingGrant = { assetId: string; grant: DownloadGrant } | null;
 
-interface DecryptDialogProps {
+interface DownloadDialogProps {
   asset: VaultAsset;
   name?: string;
   /** Lives in the page, not here, so closing the dialog does not lose a granted download. */
@@ -21,23 +22,23 @@ interface DecryptDialogProps {
   onChanged: () => Promise<void>;
 }
 
-const DecryptDialog = ({ asset, name, pendingGrant, onClose, onChanged }: DecryptDialogProps) => {
+const DownloadDialog = ({ asset, name, pendingGrant, onClose, onChanged }: DownloadDialogProps) => {
   const [passphrase, setPassphrase] = useState('');
   const [keyText, setKeyText] = useState('');
   const [problem, setProblem] = useState('');
+  const [passphraseError, setPassphraseError] = useState('');
+  const [linkError, setLinkError] = useState('');
   const [isBusy, setIsBusy] = useState(false);
   const [percent, setPercent] = useState<number | null>(null);
   const [rememberedKey] = useState(() => recallLinkKey(asset.id));
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (passphrase.length < MIN_PASSPHRASE_LENGTH) return;
-
     const linkKey = rememberedKey ?? linkKeyFromText(keyText);
-    if (!linkKey) {
-      setProblem('That is not a share link or a file key. Paste the whole link, including the part after #k=.');
-      return;
-    }
+    setLinkError(linkKey ? '' : 'Paste the whole link.');
+    const isTooShort = passphrase.length < MIN_PASSPHRASE_LENGTH;
+    setPassphraseError(isTooShort ? `The passphrase has at least ${MIN_PASSPHRASE_LENGTH} characters.` : '');
+    if (!linkKey || isTooShort) return;
     setProblem('');
     setIsBusy(true);
 
@@ -84,7 +85,8 @@ const DecryptDialog = ({ asset, name, pendingGrant, onClose, onChanged }: Decryp
         onClose();
         await onChanged();
       } else {
-        setProblem(fault);
+        if (response.status === 401) setPassphraseError(fault);
+        else setProblem(fault);
         await onChanged();
       }
     } finally {
@@ -94,47 +96,49 @@ const DecryptDialog = ({ asset, name, pendingGrant, onClose, onChanged }: Decryp
   };
 
   return (
-    <Dialog title="Download this file" onClose={onClose}>
+    <Dialog title="Download file" onClose={onClose}>
       <p className="text-muted [overflow-wrap:anywhere]">
-        {name ? <strong className="font-medium text-ink">{name}</strong> : 'This file'} can be downloaded once,
-        by you or by someone with its link. After that the stored copy is deleted.
+        After you download {name ? <strong className="font-medium text-ink">{name}</strong> : 'this file'}, it is deleted and nobody else can get it.
       </p>
 
-      <form onSubmit={handleSubmit} className="mt-5 space-y-5">
-        <Field
-          label="Passphrase"
-          type="password"
-          autoComplete="off"
-          autoFocus
-          value={passphrase}
-          onChange={(event) => setPassphrase(event.target.value)}
-          disabled={isBusy}
-          hint="Three wrong tries delete the file."
-        />
+      <form onSubmit={handleSubmit} className="mt-4 space-y-4">
         {!rememberedKey && (
           <Field
-            label="Full share link or file key"
+            label="Link to this file"
             type="text"
             autoComplete="off"
             autoCapitalize="none"
             spellCheck={false}
+            autoFocus
             className="font-mono"
             value={keyText}
             onChange={(event) => setKeyText(event.target.value)}
             disabled={isBusy}
-            hint="This browser does not have the file's key. It is the part of a share link after #k=."
+            error={linkError}
+            hint="Needed because the file was uploaded in another browser."
           />
         )}
+        <Field
+          label="Passphrase"
+          type="password"
+          autoComplete="off"
+          autoFocus={Boolean(rememberedKey)}
+          value={passphrase}
+          onChange={(event) => setPassphrase(event.target.value)}
+          disabled={isBusy}
+          error={passphraseError}
+          hint={passphraseError ? undefined : 'Three wrong tries delete the file.'}
+        />
         {problem && <Notice>{problem}</Notice>}
-        <div className="flex flex-col-reverse gap-3 min-[420px]:flex-row min-[420px]:justify-end">
+        <DialogActions>
           <Button variant="secondary" onClick={onClose} disabled={isBusy}>Cancel</Button>
-          <Button type="submit" isBusy={isBusy} disabled={passphrase.length < MIN_PASSPHRASE_LENGTH}>
-            {!isBusy ? 'Decrypt and save' : percent !== null && percent < 100 ? `Downloading ${percent}%` : 'Decrypting…'}
+          <Button type="submit" isBusy={isBusy} busyLabel={downloadProgress(percent)} className="min-w-48 tabular-nums">
+            Download file
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </Dialog>
   );
 };
 
-export default DecryptDialog;
+export default DownloadDialog;

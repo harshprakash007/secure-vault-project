@@ -6,6 +6,10 @@ interface DialogProps {
   children: React.ReactNode;
 }
 
+export const DialogActions = ({ children }: { children: React.ReactNode }) => (
+  <div className="mt-6 flex flex-col-reverse gap-3 min-[420px]:flex-row min-[420px]:justify-end">{children}</div>
+);
+
 const Dialog = ({ title, onClose, children }: DialogProps) => {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();

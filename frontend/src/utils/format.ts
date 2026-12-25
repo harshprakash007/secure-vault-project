@@ -1,5 +1,5 @@
 /** Same as FILE_LIFETIME_MS in the backend. */
-export const FILE_LIFETIME_MS = 24 * 60 * 60 * 1000;
+const FILE_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -19,18 +19,23 @@ export const formatSize = (bytes: number): string => {
 
 export interface TimeLeft {
   text: string;
-  fraction: number;
   isEndingSoon: boolean;
 }
 
 export const timeLeftFor = (uploadedAt: string, now: number): TimeLeft => {
   const millis = Math.min(FILE_LIFETIME_MS, new Date(uploadedAt).getTime() + FILE_LIFETIME_MS - now);
-  if (millis <= 0) return { text: 'Time is up', fraction: 0, isEndingSoon: true };
+  if (millis <= 0) return { text: 'Time is up', isEndingSoon: true };
 
   const text = millis >= HOUR
     ? `${Math.floor(millis / HOUR)} h left`
     : `${Math.max(1, Math.floor(millis / MINUTE))} min left`;
-  return { text, fraction: millis / FILE_LIFETIME_MS, isEndingSoon: millis < 2 * HOUR };
+  return { text, isEndingSoon: millis < 2 * HOUR };
 };
 
 export const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+/** Checking the passphrase comes first, then the transfer, then the decryption. */
+export const downloadProgress = (percent: number | null): string => {
+  if (percent === null) return 'Checking…';
+  return percent < 100 ? `Downloading ${percent}%` : 'Finishing…';
+};

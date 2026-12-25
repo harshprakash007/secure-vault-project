@@ -1,13 +1,11 @@
 import React, { useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useSession } from "../context/AuthContext";
-import { usePageTitle } from "../hooks/usePageTitle";
 import Button from "./Button";
+import EntryLayout from "./EntryLayout";
 import Loading from "./Loading";
-import Wordmark from "./Wordmark";
 
 const Unreachable = () => {
-  usePageTitle("No connection");
   const { checkSession } = useSession();
   const [isTrying, setIsTrying] = useState(false);
 
@@ -18,12 +16,9 @@ const Unreachable = () => {
   };
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center gap-4 px-5">
-      <p className="text-accent"><Wordmark /></p>
-      <h1 className="text-3xl font-semibold">Can't reach the server</h1>
-      <p role="alert" className="text-muted">Check your connection, then try again. Files you have stored are not affected.</p>
-      <Button onClick={tryAgain} isBusy={isTrying}>Try again</Button>
-    </main>
+    <EntryLayout title="Can't reach the server" intro={<p role="alert">Check your connection, then try again.</p>}>
+      <Button onClick={tryAgain} isBusy={isTrying} className="w-full">Try again</Button>
+    </EntryLayout>
   );
 };
 

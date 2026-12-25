@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate, Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import networkClient, { ApiFault } from '../api/axios';
 import { AxiosError } from 'axios';
 import Button from '../components/Button';
-import EntryLayout from '../components/EntryLayout';
+import EntryLayout, { SIGN_UP_LINK } from '../components/EntryLayout';
 import Field from '../components/Field';
 import Notice from '../components/Notice';
 
@@ -57,10 +57,12 @@ const Login = () => {
   const problem = error || OAUTH_PROBLEMS.get(oauthError ?? '');
 
   return (
-    <EntryLayout title="Sign in">
-      {problem && <Notice>{problem}</Notice>}
-
-      <form onSubmit={handleLogin} className="space-y-5">
+    <EntryLayout
+      title="Sign in"
+      intro="Send encrypted files that can be downloaded once and are deleted after 24 hours."
+      link={SIGN_UP_LINK}
+    >
+      <form onSubmit={handleLogin} className="space-y-4">
         <Field
           label="Email"
           type="email"
@@ -75,12 +77,14 @@ const Login = () => {
           autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          aside={<Link to="/forgot-password" className="text-link -my-2 px-1 py-2 text-sm">Forgot it?</Link>}
+          aside={<Link to="/forgot-password" className="text-link -my-2 px-1 py-2 text-sm">Forgot password?</Link>}
           required
         />
+        {problem && <Notice>{problem}</Notice>}
         <Button type="submit" isBusy={isSubmitting} className="w-full">Sign in</Button>
       </form>
 
+      {/* Last, because it appears once the server has answered and must not push anything down. */}
       {hasGoogle && <Button variant="secondary" onClick={handleGoogleLogin} className="w-full">
         <svg viewBox="0 0 48 48" aria-hidden="true" className="h-5 w-5 shrink-0">
           <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
@@ -90,10 +94,6 @@ const Login = () => {
         </svg>
         Continue with Google
       </Button>}
-
-      <p className="text-muted">
-        New here? <Link to="/auth/provision" className="text-link">Create an account</Link>
-      </p>
     </EntryLayout>
   );
 };

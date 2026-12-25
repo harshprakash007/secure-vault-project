@@ -85,8 +85,8 @@ export const UploadProvider = ({ children }: { children: ReactNode }) => {
   ): Promise<UploadMessage | null> => {
     let areKeysSaved = true;
     for (const [index, file] of files.entries()) {
-      const label = files.length === 1 ? 'Encrypting and uploading' : `Encrypting and uploading ${index + 1} of ${files.length}`;
-      const storedBefore = index === 0 ? '' : ` ${plural(index, 'file')} before it ${index === 1 ? 'is' : 'are'} stored.`;
+      const label = files.length === 1 ? `Uploading ${file.name}` : `Uploading ${index + 1} of ${files.length} files`;
+      const uploadedBefore = index === 0 ? '' : ` ${plural(index, 'file')} before it ${index === 1 ? 'was' : 'were'} uploaded.`;
       show(label, 0);
       try {
         const { isKeySaved } = await encryptAndUpload(file, passphrase, {
@@ -98,17 +98,17 @@ export const UploadProvider = ({ children }: { children: ReactNode }) => {
       } catch (error) {
         setChanges((count) => count + 1); // the answer may be what got lost, not the file
         if (signal.aborted) {
-          return { tone: 'info', text: `Upload cancelled. ${file.name} is not stored.${storedBefore}` };
+          return { tone: 'info', text: `Upload cancelled. ${file.name} was not uploaded.${uploadedBefore}` };
         }
         console.error('Upload failed:', error);
         const reason = (error as AxiosError<ApiFault>).response?.data?.fault ?? 'Check your connection and try again.';
-        return { tone: 'error', text: `${file.name} was not uploaded. ${reason}${storedBefore}` };
+        return { tone: 'error', text: `${file.name} was not uploaded. ${reason}${uploadedBefore}` };
       }
     }
-    toast.success(`${plural(files.length, 'file')} encrypted and stored`);
+    toast.success(`${plural(files.length, 'file')} uploaded`);
     return areKeysSaved ? null : {
       tone: 'info',
-      text: 'This browser refuses to store file keys. Copy the share link before you close this page, or nobody can open the file.',
+      text: 'Copy the link before you close this page. This browser cannot keep it, and without it nobody can open the file.',
     };
   };
 
@@ -128,17 +128,17 @@ export const UploadProvider = ({ children }: { children: ReactNode }) => {
     const folderName = files[0].webkitRelativePath.split('/')[0] || 'folder';
     const size = files.reduce((total, file) => total + file.size, 0);
     if (size > MAX_FOLDER_SIZE) {
-      return refuse(`${folderName} is ${formatSize(size)}. A folder can be up to ${formatSize(MAX_FOLDER_SIZE)}. Pack a larger one into a .zip yourself and send that file.`);
+      return refuse(`${folderName} is ${formatSize(size)}. A folder can be up to ${formatSize(MAX_FOLDER_SIZE)}. Zip a larger one yourself and upload that file.`);
     }
     return run(async (signal, show) => {
-      show(`Packing ${plural(files.length, 'file')} from ${folderName}`, 0);
+      show(`Preparing ${plural(files.length, 'file')} from ${folderName}`, 0);
       let archive: File;
       try {
         archive = await packFolder(files, folderName, signal);
       } catch (error) {
-        if (signal.aborted) return { tone: 'info', text: 'Upload cancelled. Nothing is stored.' };
+        if (signal.aborted) return { tone: 'info', text: 'Upload cancelled.' };
         console.error('Packing the folder failed:', error);
-        return { tone: 'error', text: 'The folder could not be packed. It may be too large for this browser.' };
+        return { tone: 'error', text: 'The folder could not be prepared. It may be too large for this browser.' };
       }
       return sendAll([archive], passphrase, signal, show);
     });

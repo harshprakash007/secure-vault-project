@@ -27,11 +27,9 @@ class ErrorBoundary extends Component<Props, State> {
   public render() {
     if (this.state.hasError) {
       return (
-        <main className="mx-auto max-w-sm px-5 py-16">
-          <h1 className="text-3xl font-semibold">Something went wrong</h1>
-          <p className="mb-6 mt-2 text-muted">
-            The page hit an unexpected error. Your uploaded files are not affected.
-          </p>
+        <main className="mx-auto w-full px-4 py-10 sm:max-w-sm sm:px-0 sm:py-20">
+          <h1 className="text-2xl font-semibold">Something went wrong</h1>
+          <p className="mb-6 mt-2 text-muted">Your files are not affected.</p>
           <Button onClick={() => window.location.reload()}>Reload the page</Button>
         </main>
       );

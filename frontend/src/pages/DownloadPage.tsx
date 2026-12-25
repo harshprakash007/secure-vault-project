@@ -8,6 +8,7 @@ import Button from "../components/Button";
 import EntryLayout from "../components/EntryLayout";
 import Field from "../components/Field";
 import Notice from "../components/Notice";
+import { downloadProgress } from "../utils/format";
 import { linkKeyFromLocation, linkKeyFromText } from "../utils/linkKeys";
 
 type DownloadStatus = "idle" | "downloading" | "success" | "destroyed" | "error";
@@ -19,6 +20,8 @@ const DownloadPage: React.FC = () => {
   const [keyText, setKeyText] = useState<string>("");
   const [status, setStatus] = useState<DownloadStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string>("");
+  const [passphraseError, setPassphraseError] = useState<string>("");
+  const [linkError, setLinkError] = useState<string>("");
   const [percent, setPercent] = useState<number | null>(null);
   const [savedName, setSavedName] = useState<string>("");
   // The server grants a file once. The grant is kept here until the file is saved, so a dropped
@@ -55,16 +58,11 @@ const DownloadPage: React.FC = () => {
   const handleDownload = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
-    if (passphrase.length < MIN_PASSPHRASE_LENGTH) {
-      setErrorMessage(`The passphrase has at least ${MIN_PASSPHRASE_LENGTH} characters.`);
-      return;
-    }
-
     const linkKey = knownLinkKey ?? linkKeyFromText(keyText);
-    if (!linkKey) {
-      setErrorMessage("This link is missing the file key (the part after #k=). Paste the full share link below.");
-      return;
-    }
+    setLinkError(linkKey ? "" : "Paste the whole link.");
+    const isTooShort = passphrase.length < MIN_PASSPHRASE_LENGTH;
+    setPassphraseError(isTooShort ? `The passphrase has at least ${MIN_PASSPHRASE_LENGTH} characters.` : "");
+    if (!linkKey || isTooShort) return;
 
     setStatus("downloading");
     setErrorMessage("");
@@ -99,7 +97,7 @@ const DownloadPage: React.FC = () => {
 
       if (httpStatus === 401 || httpStatus === 400) {
         setStatus("error");
-        setErrorMessage(fault || "Incorrect passphrase.");
+        setPassphraseError(fault || "Wrong passphrase.");
       } else if (httpStatus === 403 || httpStatus === 404 || httpStatus === 410) {
         setStatus("destroyed");
         setErrorMessage(fault || "File no longer available.");
@@ -120,42 +118,29 @@ const DownloadPage: React.FC = () => {
   if (status === "success") {
     return (
       <EntryLayout
-        title="File saved"
-        intro={<p role="status"><strong className="font-medium text-ink">{savedName}</strong> is in your downloads. The stored copy is deleted, and this link no longer works.</p>}
+        title="File downloaded"
+        intro={<p role="status"><strong className="font-medium text-ink">{savedName}</strong> is in your downloads. The link no longer works.</p>}
       />
     );
   }
 
   if (status === "destroyed") {
     return (
-      <EntryLayout title="This file is gone" intro={<p role="alert">{errorMessage}</p>}>
-        <p>If you still need it, ask the sender to upload it again.</p>
-      </EntryLayout>
+      <EntryLayout
+        title="This file is gone"
+        intro={<p role="alert">{errorMessage} If you still need it, ask the sender to send it again.</p>}
+      />
     );
   }
 
   const isBusy = status === "downloading";
 
   return (
-    <EntryLayout
-      title="Someone sent you a file"
-      intro="Enter the passphrase they gave you. The file is decrypted here, in your browser."
-    >
-      {errorMessage && <Notice>{errorMessage}</Notice>}
-
-      <form onSubmit={handleDownload} className="space-y-5">
-        <Field
-          label="Passphrase"
-          type="password"
-          autoComplete="off"
-          value={passphrase}
-          onChange={(e) => setPassphrase(e.target.value)}
-          disabled={isBusy}
-          hint={`It has at least ${MIN_PASSPHRASE_LENGTH} characters. Three wrong tries delete the file.`}
-        />
+    <EntryLayout title="Someone sent you a file" intro="You can download it once, with the passphrase they gave you.">
+      <form onSubmit={handleDownload} className="space-y-4">
         {!knownLinkKey && (
           <Field
-            label="Full share link or file key"
+            label="Whole link"
             type="text"
             autoComplete="off"
             autoCapitalize="none"
@@ -164,11 +149,23 @@ const DownloadPage: React.FC = () => {
             value={keyText}
             onChange={(e) => setKeyText(e.target.value)}
             disabled={isBusy}
-            hint="The link you opened is missing its last part, after #k=. Copy the whole link from the message and paste it here."
+            error={linkError}
+            hint="Part of the link is missing. Copy all of it from the message and paste it here."
           />
         )}
-        <Button type="submit" isBusy={isBusy} disabled={passphrase.length < MIN_PASSPHRASE_LENGTH} className="w-full">
-          {!isBusy ? "Decrypt and save" : percent !== null && percent < 100 ? `Downloading ${percent}%` : "Decrypting…"}
+        <Field
+          label="Passphrase"
+          type="password"
+          autoComplete="off"
+          value={passphrase}
+          onChange={(e) => setPassphrase(e.target.value)}
+          disabled={isBusy}
+          error={passphraseError}
+          hint={passphraseError ? undefined : "Three wrong tries delete the file."}
+        />
+        {errorMessage && <Notice>{errorMessage}</Notice>}
+        <Button type="submit" isBusy={isBusy} busyLabel={downloadProgress(percent)} className="w-full tabular-nums">
+          Download file
         </Button>
       </form>
     </EntryLayout>

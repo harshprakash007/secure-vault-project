@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatSize, plural, timeLeftFor } from './format';
+import { downloadProgress, formatSize, plural, timeLeftFor } from './format';
 
 const HOUR = 60 * 60 * 1000;
 const uploadedAt = '2026-01-10T12:00:00.000Z';
@@ -18,9 +18,9 @@ describe('formatSize', () => {
 
 describe('timeLeftFor', () => {
   it('counts down from 24 hours, never rounding up', () => {
-    expect(timeLeftFor(uploadedAt, uploaded)).toEqual({ text: '24 h left', fraction: 1, isEndingSoon: false });
+    expect(timeLeftFor(uploadedAt, uploaded)).toEqual({ text: '24 h left', isEndingSoon: false });
     expect(timeLeftFor(uploadedAt, uploaded + 1).text).toBe('23 h left');
-    expect(timeLeftFor(uploadedAt, uploaded + 12 * HOUR).fraction).toBe(0.5);
+    expect(timeLeftFor(uploadedAt, uploaded + 12 * HOUR).text).toBe('12 h left');
   });
 
   it('switches to minutes in the last hour and warns in the last two', () => {
@@ -30,13 +30,19 @@ describe('timeLeftFor', () => {
   });
 
   it('stops at zero, and copes with a computer clock that runs behind the server', () => {
-    expect(timeLeftFor(uploadedAt, uploaded + 30 * HOUR)).toMatchObject({ text: 'Time is up', fraction: 0 });
-    expect(timeLeftFor(uploadedAt, uploaded - HOUR)).toMatchObject({ text: '24 h left', fraction: 1 });
+    expect(timeLeftFor(uploadedAt, uploaded + 30 * HOUR)).toMatchObject({ text: 'Time is up', isEndingSoon: true });
+    expect(timeLeftFor(uploadedAt, uploaded - HOUR)).toMatchObject({ text: '24 h left', isEndingSoon: false });
   });
 });
 
 describe('plural', () => {
   it('adds an s except for one', () => {
     expect([plural(0, 'file'), plural(1, 'file'), plural(2, 'file')]).toEqual(['0 files', '1 file', '2 files']);
+  });
+});
+
+describe('downloadProgress', () => {
+  it('names the step the person is waiting for', () => {
+    expect([null, 0, 99, 100].map(downloadProgress)).toEqual(['Checking…', 'Downloading 0%', 'Downloading 99%', 'Finishing…']);
   });
 });

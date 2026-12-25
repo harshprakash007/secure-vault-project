@@ -213,7 +213,7 @@ npm run test:services:stop
 
 cd ../frontend
 npm ci
-npm test                    # 44 tests of the encryption, upload, download, session and wording code
+npm test                    # 46 tests of the encryption, upload, download, session, password and wording code
 npm run typecheck           # strict TypeScript check
 ```
 

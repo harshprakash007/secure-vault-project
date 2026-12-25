@@ -32,7 +32,7 @@ const Field = forwardRef<HTMLInputElement, FieldProps>(
             aria-invalid={error ? true : undefined}
             aria-describedby={describedBy}
             // 16px text: anything smaller makes iPhones zoom in on focus
-            className={`block min-h-11 w-full rounded-md border bg-surface px-3 py-2 text-base text-ink disabled:opacity-60 ${error ? 'border-danger' : 'border-control'} ${isSecret ? 'pr-12' : ''} ${isSecret && isRevealed ? 'font-mono' : ''} ${className}`}
+            className={`block min-h-11 w-full rounded-md border bg-surface px-3 py-2 text-base text-ink disabled:opacity-60 ${error ? 'border-danger' : 'border-control'} ${isSecret ? 'pr-12' : ''} ${className}`}
             {...rest}
           />
           {isSecret && (

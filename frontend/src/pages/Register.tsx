@@ -1,16 +1,18 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
-import networkClient, { ApiFault } from '../api/axios';
 import { AxiosError } from 'axios';
+import networkClient, { ApiFault } from '../api/axios';
 import Button from '../components/Button';
-import EntryLayout from '../components/EntryLayout';
+import EntryLayout, { SIGN_IN_LINK } from '../components/EntryLayout';
 import Field from '../components/Field';
+import NewPasswordFields from '../components/NewPasswordFields';
 import Notice from '../components/Notice';
+import { NewPasswordProblem, newPasswordProblem } from '../utils/newPassword';
 
 const Register: React.FC = () => {
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
-  const [confirmPassword, setConfirmPassword] = useState<string>('');
+  const [repeat, setRepeat] = useState<string>('');
+  const [passwordProblem, setPasswordProblem] = useState<NewPasswordProblem | null>(null);
   const [error, setError] = useState<string>('');
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -20,23 +22,9 @@ const Register: React.FC = () => {
     e.preventDefault();
     setError('');
 
-    if (password !== confirmPassword) {
-      setError('The two passwords are different.');
-      return;
-    }
-
-    if (password.length < 12) {
-      setError('Use at least 12 characters for the password.');
-      return;
-    }
-
-    const hasUppercase = /[A-Z]/.test(password);
-    const hasLowercase = /[a-z]/.test(password);
-    const hasNumber = /[0-9]/.test(password);
-    if (!hasUppercase || !hasLowercase || !hasNumber) {
-      setError('The password needs an upper case letter, a lower case letter and a number.');
-      return;
-    }
+    const problem = newPasswordProblem(password, repeat);
+    setPasswordProblem(problem);
+    if (problem) return;
 
     setIsLoading(true);
 
@@ -58,18 +46,15 @@ const Register: React.FC = () => {
     return (
       <EntryLayout
         title="Check your email"
-        intro={<>We sent a link to <strong className="font-medium text-ink">{email}</strong>. Open it within 24 hours to confirm the address, then sign in.</>}
-      >
-        <p><Link to="/auth/identify" className="text-link">Go to sign in</Link></p>
-      </EntryLayout>
+        intro={<>Open the link we sent to <strong className="font-medium text-ink">{email}</strong> within 24 hours, then sign in.</>}
+        link={SIGN_IN_LINK}
+      />
     );
   }
 
   return (
-    <EntryLayout title="Create an account" intro="You need one to send files. The people you send them to do not.">
-      {error && <Notice>{error}</Notice>}
-
-      <form onSubmit={handleSignUp} className="space-y-5">
+    <EntryLayout title="Create an account" link={SIGN_IN_LINK}>
+      <form onSubmit={handleSignUp} className="space-y-4">
         <Field
           label="Email"
           type="email"
@@ -78,29 +63,17 @@ const Register: React.FC = () => {
           onChange={(e) => setEmail(e.target.value)}
           required
         />
-        <Field
+        <NewPasswordFields
           label="Password"
-          type="password"
-          autoComplete="new-password"
-          hint="At least 12 characters, with upper and lower case letters and a number."
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
+          password={password}
+          repeat={repeat}
+          problem={passwordProblem}
+          onPassword={setPassword}
+          onRepeat={setRepeat}
         />
-        <Field
-          label="Password again"
-          type="password"
-          autoComplete="new-password"
-          value={confirmPassword}
-          onChange={(e) => setConfirmPassword(e.target.value)}
-          required
-        />
+        {error && <Notice>{error}</Notice>}
         <Button type="submit" isBusy={isLoading} className="w-full">Create account</Button>
       </form>
-
-      <p className="text-muted">
-        Already have an account? <Link to="/auth/identify" className="text-link">Sign in</Link>
-      </p>
     </EntryLayout>
   );
 };

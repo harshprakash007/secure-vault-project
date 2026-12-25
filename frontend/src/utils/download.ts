@@ -115,6 +115,6 @@ export const openGrantedDownload = async (
     } catch (fault) {
         // The passphrase was right, so the stored bytes are not the ones the sender encrypted.
         console.error('Decryption failed:', fault);
-        throw new DownloadLost('This file is damaged and cannot be decrypted. Ask the sender to upload it again.');
+        throw new DownloadLost('This file is damaged and cannot be opened.');
     }
 };

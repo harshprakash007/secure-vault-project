@@ -42,8 +42,10 @@ const send = async ({ to, subject, logLabel, secret, text, html }: Message): Pro
     });
 };
 
-const button = (url: string, label: string, color: string): string =>
-    `<a href="${url}" style="display: inline-block; padding: 10px 20px; background-color: ${color}; color: white; text-decoration: none; border-radius: 5px; margin: 15px 0;">${label}</a>`;
+/** The accent colour of the app. */
+const GREEN = '#0b5d43';
+const button = (url: string, label: string): string =>
+    `<a href="${url}" style="display: inline-block; padding: 10px 20px; background-color: ${GREEN}; color: white; text-decoration: none; border-radius: 5px; margin: 15px 0;">${label}</a>`;
 const note = (text: string): string => `<p style="color: #666; font-size: 14px;">${text}</p>`;
 
 /** The token comes after "#", which browsers never send, so it stays out of web server logs. */
@@ -57,7 +59,7 @@ export const sendVerificationEmail = async (recipientEmail: string, token: strin
         text: `Welcome! Please verify your email by opening this link: ${url} (it expires in 24 hours)`,
         html: `<h2>Welcome to Secure Vault</h2>
             <p>Please verify your email address to activate your account.</p>
-            ${button(url, 'Verify Email', '#007bff')}
+            ${button(url, 'Verify Email')}
             ${note('This link will expire in 24 hours.')}`,
     });
 };
@@ -71,7 +73,7 @@ export const sendMfaOtpEmail = async (recipientEmail: string, otpCode: string): 
         text: `Your one-time login code is: ${otpCode}. It expires in 5 minutes.`,
         html: `<h2>Secure Vault Login</h2>
             <p>Your one-time login code is:</p>
-            <h1 style="font-size: 32px; letter-spacing: 5px; color: #007bff;">${otpCode}</h1>
+            <h1 style="font-size: 32px; letter-spacing: 5px; color: ${GREEN};">${otpCode}</h1>
             ${note('This code will expire in 5 minutes. Do not share it with anyone.')}`,
     });
 };
@@ -86,7 +88,7 @@ export const sendPasswordResetEmail = async (recipientEmail: string, token: stri
         text: `You requested a password reset. Open this link to choose a new password: ${url} (it expires in 15 minutes)`,
         html: `<h2>Password Reset Request</h2>
             <p>You requested to reset your Secure Vault password. Click the button below to set a new password.</p>
-            ${button(url, 'Reset Password', '#dc3545')}
+            ${button(url, 'Reset Password')}
             ${note('This link will expire in 15 minutes. If you did not request this, you can safely ignore this email.')}`,
     });
 };
@@ -101,7 +103,7 @@ export const sendUsesGoogleEmail = async (recipientEmail: string): Promise<void>
         text: `You asked to reset your password, but your account has none: you sign in with Google. Sign in here: ${url}`,
         html: `<h2>You sign in with Google</h2>
             <p>You asked to reset your password, but your Secure Vault account has none. Use "Continue with Google" to sign in.</p>
-            ${button(url, 'Sign In', '#007bff')}
+            ${button(url, 'Sign In')}
             ${note('If you did not request this, you can safely ignore this email.')}`,
     });
 };

@@ -1,17 +1,19 @@
 import React, { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { AxiosError } from 'axios';
 import networkClient, { ApiFault } from '../api/axios';
-import Button from '../components/Button';
-import EntryLayout from '../components/EntryLayout';
-import Field from '../components/Field';
+import Button, { ButtonLink } from '../components/Button';
+import EntryLayout, { SIGN_IN_LINK } from '../components/EntryLayout';
+import NewPasswordFields from '../components/NewPasswordFields';
 import Notice from '../components/Notice';
+import { NewPasswordProblem, newPasswordProblem } from '../utils/newPassword';
 
 const ResetPassword = () => {
   const token = useLocation().hash.slice(1);
 
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  const [repeat, setRepeat] = useState('');
+  const [passwordProblem, setPasswordProblem] = useState<NewPasswordProblem | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [isSuccess, setIsSuccess] = useState(false);
@@ -20,15 +22,9 @@ const ResetPassword = () => {
     e.preventDefault();
     setError('');
 
-    if (password !== confirmPassword) {
-      setError('The two passwords are different.');
-      return;
-    }
-    
-    if (password.length < 12) {
-      setError('Use at least 12 characters for the password.');
-      return;
-    }
+    const problem = newPasswordProblem(password, repeat);
+    setPasswordProblem(problem);
+    if (problem) return;
 
     setIsSubmitting(true);
     try {
@@ -43,34 +39,24 @@ const ResetPassword = () => {
 
   if (isSuccess) {
     return (
-      <EntryLayout title="Password changed" intro={<p role="status">Every device that was signed in has been signed out.</p>}>
-        <p><Link to="/auth/identify" className="text-link">Go to sign in</Link></p>
+      <EntryLayout title="Password changed" intro={<p role="status">You have been signed out on every device.</p>}>
+        <ButtonLink to="/auth/identify" className="w-full">Sign in</ButtonLink>
       </EntryLayout>
     );
   }
 
   return (
-    <EntryLayout title="Set a new password">
-      {error && <Notice>{error}</Notice>}
-
-      <form onSubmit={handleSubmit} className="space-y-5">
-        <Field
+    <EntryLayout title="Set a new password" link={SIGN_IN_LINK}>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <NewPasswordFields
           label="New password"
-          type="password"
-          autoComplete="new-password"
-          hint="At least 12 characters, with upper and lower case letters and a number."
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
+          password={password}
+          repeat={repeat}
+          problem={passwordProblem}
+          onPassword={setPassword}
+          onRepeat={setRepeat}
         />
-        <Field
-          label="New password again"
-          type="password"
-          autoComplete="new-password"
-          value={confirmPassword}
-          onChange={(e) => setConfirmPassword(e.target.value)}
-          required
-        />
+        {error && <Notice>{error}</Notice>}
         <Button type="submit" isBusy={isSubmitting} className="w-full">Change password</Button>
       </form>
     </EntryLayout>

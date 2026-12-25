@@ -11,6 +11,7 @@ import Notice from '../components/Notice';
 const VerifyOTP: React.FC = () => {
   const [otp, setOtp] = useState<string>('');
   const [error, setError] = useState<string>('');
+  const [codeError, setCodeError] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const { establishSession } = useSession();
 
@@ -25,6 +26,10 @@ const VerifyOTP: React.FC = () => {
   const handleVerify = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError('');
+    if (otp.length !== 6) {
+      setCodeError('Enter all 6 digits.');
+      return;
+    }
     setIsSubmitting(true);
     try {
       await networkClient.post('/identity/finalize', { challengeResponse: otp });
@@ -42,9 +47,7 @@ const VerifyOTP: React.FC = () => {
       title="Enter your code"
       intro={<>We emailed a 6-digit code to <strong className="font-medium text-ink">{email}</strong>. It works for 5 minutes.</>}
     >
-      {error && <Notice>{error}</Notice>}
-
-      <form onSubmit={handleVerify} className="space-y-5">
+      <form onSubmit={handleVerify} className="space-y-4">
         <Field
           label="Code"
           type="text"
@@ -52,14 +55,16 @@ const VerifyOTP: React.FC = () => {
           autoComplete="one-time-code"
           className="font-mono text-2xl tracking-[0.3em]"
           value={otp}
-          onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+          onChange={(e) => { setOtp(e.target.value.replace(/\D/g, '').slice(0, 6)); setCodeError(''); }}
+          error={codeError}
           required
         />
-        <Button type="submit" isBusy={isSubmitting} disabled={otp.length !== 6} className="w-full">Continue</Button>
+        {error && <Notice>{error}</Notice>}
+        <Button type="submit" isBusy={isSubmitting} className="w-full">Sign in</Button>
       </form>
 
       <p className="text-muted">
-        No code, or a wrong address? <Link to="/auth/identify" className="text-link">Sign in again</Link>
+        No code? <Link to="/auth/identify" className="text-link">Sign in again</Link>
       </p>
     </EntryLayout>
   );
