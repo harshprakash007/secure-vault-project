@@ -33,7 +33,7 @@
     "passport": "^0.7.0",
     "passport-google-oauth20": "^2.0.0",
     "prisma": "^5.22.0",
-    "rate-limit-redis": "^5.0.0"
+    "rate-limit-redis": "^6.0.2"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.10",
