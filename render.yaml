@@ -1,16 +1,21 @@
 services:
   - type: web
     name: secure-vault-backend
-    runtime: docker
+    runtime: node
     region: ohio
     plan: free
     rootDir: backend
-    dockerfilePath: ./Dockerfile
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run migrate && npm start
     healthCheckPath: /api/health
-    # The backend applies its own database migrations at startup (Flyway).
     envVars:
+      - key: NODE_VERSION
+        value: "22"
       - key: RUNTIME_ENV
         value: production
+      # Check this after the first deployment: see "Deploying" in the README.
+      - key: TRUSTED_PROXY_HOPS
+        value: 1
       - key: SERVICE_PORT
         value: 10000
       - key: DATABASE_URL
@@ -43,8 +48,6 @@ services:
         generateValue: true
       - key: FRONTEND_URL
         sync: false
-      # Required in production: without them the backend refuses to start, because login
-      # codes and reset links would otherwise only be written to the log.
       - key: EMAIL_HOST
         sync: false
       - key: EMAIL_PORT

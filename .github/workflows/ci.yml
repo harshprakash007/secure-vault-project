@@ -6,67 +6,61 @@ on:
   pull_request:
     branches: [ "main" ]
 
+permissions:
+  contents: read
+
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Set up Java 21
-        uses: actions/setup-java@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
-
-      # The tests start their own Postgres, Redis and MinIO in Docker (Testcontainers).
-      - name: Build and test the backend
-        working-directory: ./backend
-        run: mvn -B verify
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: |
+            backend/package-lock.json
             frontend/package-lock.json
             e2e/package-lock.json
+
+      - name: Install, build and type-check the backend (strict)
+        working-directory: ./backend
+        run: |
+          npm ci
+          npm run build
+          npm run typecheck
+
+      - name: Run the backend tests
+        working-directory: ./backend
+        run: |
+          npm run test:services
+          npm test
+          npm run test:services:stop
 
       - name: Install frontend dependencies
         working-directory: ./frontend
         run: npm ci
 
-      - name: Type-check the frontend (strict)
-        working-directory: ./frontend
-        run: npm run typecheck
-
-      - name: Run frontend encryption tests
+      - name: Run the frontend tests
         working-directory: ./frontend
         run: npm test
 
-      - name: Build the frontend
+      - name: Type-check (strict) and build the frontend
         working-directory: ./frontend
         run: npm run build
 
-      # The whole app in Docker, driven by a real browser: sign up, log in, upload
-      # (including a 20 MB file sent in parts), download, share, lock out, sign out.
       - name: Start the full stack
         run: |
           cat > backend/.env <<EOF
           RUNTIME_ENV=development
           SIGNING_KEY_PRIMARY=$(openssl rand -hex 32)
           SIGNING_KEY_RENEWAL=$(openssl rand -hex 32)
-          FRONTEND_URL=http://localhost
-          BACKEND_URL=http://localhost
           EOF
-          docker compose up --build -d
-          for attempt in $(seq 1 90); do
-            curl -sf http://localhost/api/health && break
-            sleep 2
-          done
+          docker compose up --build -d --wait --wait-timeout 180
 
       - name: Run the browser test
         working-directory: ./e2e

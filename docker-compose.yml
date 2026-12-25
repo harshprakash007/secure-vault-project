@@ -1,22 +1,15 @@
-# ─────────────────────────────────────────────────────────
-# Secure Vault — Docker Compose (Dev + Production Ready)
-# ─────────────────────────────────────────────────────────
-# Local dev:  docker compose up postgres minio createbuckets redis -d
-# The backend creates and updates its own tables at startup (Flyway).
-# Full stack: docker compose up --build -d
-# ─────────────────────────────────────────────────────────
+# The backend creates its own tables at startup. If a port is taken, choose others:
+#   WEB_PORT=8088 STORAGE_PORT=9900 docker compose up --build -d
 
 services:
-
-  # ── Database ─────────────────────────────────────────
   postgres:
-    image: postgres:15-alpine
+    image: postgres:15-alpine@sha256:9b8a3e9df409af98166c2faa940273f65a7a09fe4d5639c12027106aaaf3f8c1
     environment:
       POSTGRES_USER: vault_admin
       POSTGRES_PASSWORD: vault_secure_password
       POSTGRES_DB: vault_db
     ports:
-      - "5433:5432"
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     networks:
@@ -28,14 +21,12 @@ services:
       timeout: 5s
       retries: 5
 
-  # ── Object Storage (S3-compatible) ───────────────────
-  # MinIO's own images are no longer published on Docker Hub, so this uses Chainguard's
-  # build of the same server, pinned by digest so it cannot change underneath us.
+  # MinIO's own images are no longer published on Docker Hub; this is Chainguard's build.
   minio:
     image: cgr.dev/chainguard/minio@sha256:33c0bd052ced5ed23feb802e08c43dc241129ceeccec4182be87fdfb7cccfcf7
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:${STORAGE_PORT:-9000}:9000"
+      - "127.0.0.1:${STORAGE_CONSOLE_PORT:-9001}:9001"
     environment:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
@@ -47,9 +38,7 @@ services:
       - vault_network
     restart: unless-stopped
 
-  # ── Auto-create S3 bucket on startup ─────────────────
-  # The client image has no shell, so the server address and keys come from MC_HOST_<alias>,
-  # and "restart: on-failure" retries until MinIO is ready.
+  # The client image has no shell, so it is set up through MC_HOST_<alias> and retried until MinIO is up.
   createbuckets:
     image: cgr.dev/chainguard/minio-client@sha256:9abedf61361866087ac894c4b763498cbcaca1222f76a30f4abad500826d95cd
     depends_on:
@@ -61,11 +50,10 @@ services:
     networks:
       - vault_network
 
-  # ── Caching & Session Store ──────────────────────────
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     ports:
-      - "6380:6379"
+      - "127.0.0.1:${REDIS_PORT:-6380}:6379"
     volumes:
       - redis_data:/data
     networks:
@@ -77,11 +65,10 @@ services:
       timeout: 5s
       retries: 5
 
-  # ── Backend API ──────────────────────────────────────
   backend:
     build: ./backend
     ports:
-      - "5000:5000"
+      - "127.0.0.1:${API_PORT:-5000}:5000"
     env_file:
       - ./backend/.env
     environment:
@@ -90,30 +77,33 @@ services:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - S3_ENDPOINT=http://minio:9000
-      # Upload and download links are opened by the browser, which reaches MinIO
-      # at localhost:9000, not at the Docker-internal name "minio".
-      - S3_PUBLIC_ENDPOINT=http://localhost:9000
+      # Browsers reach MinIO on localhost, not at the Docker-internal name "minio".
+      - S3_PUBLIC_ENDPOINT=http://localhost:${STORAGE_PORT:-9000}
       - S3_ACCESS_KEY=minioadmin
       - S3_SECRET_KEY=minioadmin
       - S3_BUCKET_NAME=vault-assets
+      - FRONTEND_URL=http://localhost:${WEB_PORT:-80}
+      - BACKEND_URL=http://localhost:${WEB_PORT:-80}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-      minio:
-        condition: service_started
+      createbuckets:
+        condition: service_completed_successfully
     networks:
       - vault_network
     restart: unless-stopped
 
-  # ── Frontend (Nginx + React SPA) ─────────────────────
   frontend:
     build: ./frontend
+    environment:
+      - STORAGE_ORIGIN=http://localhost:${STORAGE_PORT:-9000}
     ports:
-      - "80:80"
+      - "127.0.0.1:${WEB_PORT:-80}:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     networks:
       - vault_network
     restart: unless-stopped

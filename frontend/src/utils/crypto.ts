@@ -1,46 +1,30 @@
-// src/utils/crypto.ts
+// passphrase + random salt
+//      │  PBKDF2-SHA256, 600,000 rounds
+//      ▼
+// passphrase secret ──┐
+//                     ├─ HKDF-SHA256, two labels
+// link key ───────────┘     ├──► encryption key   AES-256-GCM, stays in the browser
+// (32 random bytes,         └──► access verifier  sent to the server, which stores only its SHA-256
+//  kept in the share
+//  link after the #)
 //
-// Everything secret happens here, in the browser. The server never receives
-// the passphrase, the link key, the encryption key or the file name.
-//
-//   passphrase + random salt
-//        │  PBKDF2-SHA256, 600,000 rounds (slow on purpose, to make guessing expensive)
-//        ▼
-//   passphrase secret ──┐
-//                       ├─ HKDF-SHA256, two labels
-//   link key ───────────┘     ├──► encryption key   AES-256-GCM, stays in the browser
-//   (32 random bytes,         └──► access verifier  sent to the server, which stores only its SHA-256
-//    kept in the share
-//    link after the #)
-//
-// The link key is random, so even someone holding the server's database and the
-// stored file cannot test passphrase guesses: they would need the link as well.
-// The passphrase still matters: it protects the file if the link alone leaks.
-//
-// The file name is encrypted with a key derived from the link key only, so the
-// owner's dashboard can show names without asking for every passphrase.
-//
-// Files are encrypted in 1 MiB chunks, so memory use stays small for large files.
-// Chunk i uses nonce = iv XOR i (in its last 4 bytes) and is bound to its
-// position and to whether it is the last chunk, so chunks cannot be reordered,
-// dropped or cut off without decryption failing.
+// Files are encrypted in 1 MiB chunks. Chunk i uses nonce = iv XOR i and is bound to its position
+// and to whether it is the last one, so chunks cannot be reordered, dropped or cut off.
 
 const subtle = globalThis.crypto.subtle;
 
 export const MIN_PASSPHRASE_LENGTH = 12;
 
 const PBKDF2_ITERATIONS = 600000;
-/** Bytes of the original file in each chunk. */
 export const CHUNK_SIZE = 1024 * 1024;
 const TAG_SIZE = 16;
-/** Bytes of one encrypted chunk: the data plus the authentication tag. */
 export const ENCRYPTED_CHUNK_SIZE = CHUNK_SIZE + TAG_SIZE;
 const LINK_KEY_BYTES = 32;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-/** Newer TypeScript versions are strict about typed-array buffer types; WebCrypto accepts any of them. */
+/** TypeScript is stricter about typed-array buffers than WebCrypto is. */
 const bytes = (value: Uint8Array): BufferSource => value as unknown as BufferSource;
 
 const buf2hex = (buffer: ArrayBuffer | Uint8Array): string =>
@@ -57,15 +41,11 @@ const hex2buf = (hex: string): Uint8Array => {
     return out;
 };
 
-// ── The link key ────────────────────────────────────────────────
-
-/** A new random link key, as URL-safe text (43 characters). */
 export const generateLinkKey = (): string => {
     const raw = globalThis.crypto.getRandomValues(new Uint8Array(LINK_KEY_BYTES));
     return btoa(String.fromCharCode(...raw)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
 
-/** Turns link key text back into bytes. Throws if it is not a valid link key. */
 const linkKeyBytes = (linkKey: string): Uint8Array => {
     if (!/^[A-Za-z0-9_-]{43}$/.test(linkKey)) {
         throw new Error('That is not a valid file key');
@@ -76,24 +56,21 @@ const linkKeyBytes = (linkKey: string): Uint8Array => {
 
 export const isValidLinkKey = (linkKey: string): boolean => /^[A-Za-z0-9_-]{43}$/.test(linkKey);
 
-// ── Deriving the secrets ────────────────────────────────────────
-
 export interface AccessSecrets {
-    /** AES-256-GCM key. Not extractable, and never sent anywhere. */
     key: CryptoKey;
-    /** 64 hex characters proving knowledge of the passphrase and the link key. This is what the server sees. */
     verifierHex: string;
 }
 
 const deriveSecrets = async (passphrase: string, salt: Uint8Array, linkKey: string): Promise<AccessSecrets> => {
-    const passphraseKey = await subtle.importKey('raw', bytes(encoder.encode(passphrase)), 'PBKDF2', false, ['deriveBits']);
+    // One keyboard may send "é" as a single character and another as "e" plus an accent. NFC makes them equal.
+    const typed = encoder.encode(passphrase.normalize('NFC'));
+    const passphraseKey = await subtle.importKey('raw', bytes(typed), 'PBKDF2', false, ['deriveBits']);
     const passphraseSecret = new Uint8Array(await subtle.deriveBits(
         { name: 'PBKDF2', salt: bytes(salt), iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
         passphraseKey,
         256
     ));
 
-    // Both inputs are needed: the slow passphrase secret and the random link key.
     const link = linkKeyBytes(linkKey);
     const combined = new Uint8Array(passphraseSecret.length + link.length);
     combined.set(passphraseSecret, 0);
@@ -115,11 +92,8 @@ const deriveSecrets = async (passphrase: string, salt: Uint8Array, linkKey: stri
     return { key, verifierHex: buf2hex(verifierBits) };
 };
 
-/** Re-derives the key and verifier for an existing file from its stored salt. */
 export const deriveAccess = (passphrase: string, saltHex: string, linkKey: string): Promise<AccessSecrets> =>
     deriveSecrets(passphrase, hex2buf(saltHex), linkKey);
-
-// ── File names ──────────────────────────────────────────────────
 
 const nameKeyFor = async (linkKey: string): Promise<CryptoKey> => {
     const material = await subtle.importKey('raw', bytes(linkKeyBytes(linkKey)), 'HKDF', false, ['deriveKey']);
@@ -132,22 +106,29 @@ const nameKeyFor = async (linkKey: string): Promise<CryptoKey> => {
     );
 };
 
-/** Removes folders and control characters from a name before it is used to save a file. */
+/** Characters that change the direction text is displayed in. They can make "x.exe" look like "exe.pdf". */
+const DIRECTION_CHARACTERS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
 export const safeFileName = (name: string): string => {
     const base = name.split(/[\\/]/).pop() || '';
-    // eslint-disable-next-line no-control-regex
-    const cleaned = base.replace(/[\u0000-\u001f\u007f"<>|:*?]/g, '').trim().slice(0, 255);
+    const cleaned = base.replace(DIRECTION_CHARACTERS, '')
+        .replace(/[\u0000-\u001f\u007f"<>|:*?]/g, '').trim().slice(0, 255);
     return cleaned === '' || cleaned === '.' || cleaned === '..' ? 'download' : cleaned;
 };
 
+const MAX_NAME_BYTES = 1024;
+const NAME_BLOCK = 64;
+
+/** Padded with zeros to a multiple of 64 bytes, so the length does not show. safeFileName removes them. */
 export const encryptFileName = async (name: string, linkKey: string): Promise<{ encryptedNameHex: string; nameIvHex: string }> => {
     const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-    const plain = encoder.encode(name).slice(0, 1024);
+    const encoded = encoder.encode(name).slice(0, MAX_NAME_BYTES);
+    const plain = new Uint8Array(Math.max(1, Math.ceil(encoded.length / NAME_BLOCK)) * NAME_BLOCK);
+    plain.set(encoded);
     const encrypted = await subtle.encrypt({ name: 'AES-GCM', iv: bytes(iv) }, await nameKeyFor(linkKey), bytes(plain));
     return { encryptedNameHex: buf2hex(encrypted), nameIvHex: buf2hex(iv) };
 };
 
-/** Decrypts a file name. Throws if the link key is not the one the name was encrypted with. */
 export const decryptFileName = async (encryptedNameHex: string, nameIvHex: string, linkKey: string): Promise<string> => {
     const plain = await subtle.decrypt(
         { name: 'AES-GCM', iv: bytes(hex2buf(nameIvHex)) },
@@ -156,8 +137,6 @@ export const decryptFileName = async (encryptedNameHex: string, nameIvHex: strin
     );
     return safeFileName(decoder.decode(plain));
 };
-
-// ── File contents ───────────────────────────────────────────────
 
 const chunkNonce = (iv: Uint8Array, index: number): Uint8Array => {
     const nonce = new Uint8Array(iv);
@@ -173,28 +152,19 @@ const chunkLabel = (index: number, isLast: boolean): Uint8Array => {
     return label;
 };
 
-/** How many chunks a file of this size is split into. An empty file is one empty chunk. */
 export const chunkCountFor = (plainSize: number): number => Math.max(1, Math.ceil(plainSize / CHUNK_SIZE));
 
-/** Size of a file once encrypted: every chunk gains a 16-byte tag. */
 export const encryptedSizeFor = (plainSize: number): number => plainSize + chunkCountFor(plainSize) * TAG_SIZE;
 
-/** An encryption in progress: everything needed to encrypt a file chunk by chunk. */
 export interface FileEncryption {
     verifierHex: string;
     saltHex: string;
     ivHex: string;
     chunkCount: number;
     encryptedSize: number;
-    /** Encrypts chunk `index` (0-based) of the file and returns it. Chunks can be produced one at a time. */
     encryptChunk: (index: number) => Promise<ArrayBuffer>;
 }
 
-/**
- * Prepares to encrypt a file with a fresh salt and IV. Nothing is read from
- * the file until `encryptChunk` is called, so a large file never has to be in
- * memory all at once.
- */
 export const startFileEncryption = async (file: Blob, passphrase: string, linkKey: string): Promise<FileEncryption> => {
     const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
     const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
@@ -218,32 +188,7 @@ export const startFileEncryption = async (file: Blob, passphrase: string, linkKe
     };
 };
 
-export interface EncryptedFile {
-    encryptedBlob: Blob;
-    ivHex: string;
-    saltHex: string;
-    verifierHex: string;
-}
-
-/** Encrypts a whole file into one Blob. Used for small files. */
-export const encryptFile = async (file: Blob, passphrase: string, linkKey: string): Promise<EncryptedFile> => {
-    const encryption = await startFileEncryption(file, passphrase, linkKey);
-    const parts: Blob[] = [];
-    for (let i = 0; i < encryption.chunkCount; i++) {
-        parts.push(new Blob([await encryption.encryptChunk(i)]));
-    }
-    return {
-        encryptedBlob: new Blob(parts, { type: 'application/octet-stream' }),
-        ivHex: encryption.ivHex,
-        saltHex: encryption.saltHex,
-        verifierHex: encryption.verifierHex,
-    };
-};
-
-/**
- * Decrypts a file chunk by chunk. Throws if the key is wrong or if any part of
- * the file was changed, reordered or cut off.
- */
+/** Throws if the key is wrong or if any part was changed, reordered or cut off. */
 export const decryptFile = async (encrypted: Blob, key: CryptoKey, ivHex: string): Promise<Blob> => {
     if (encrypted.size < TAG_SIZE) {
         throw new Error('Encrypted file is too short');
@@ -263,7 +208,6 @@ export const decryptFile = async (encrypted: Blob, key: CryptoKey, ivHex: string
     return new Blob(parts, { type: 'application/octet-stream' });
 };
 
-/** Asks the browser to save a blob under the given file name. */
 export const saveBlobAs = (blob: Blob, filename: string): void => {
     const blobUrl = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -272,5 +216,6 @@ export const saveBlobAs = (blob: Blob, filename: string): void => {
     document.body.appendChild(link);
     link.click();
     link.remove();
-    window.URL.revokeObjectURL(blobUrl);
+    // Some browsers read the blob only after a while, so its address has to live a little longer.
+    setTimeout(() => window.URL.revokeObjectURL(blobUrl), 60_000);
 };

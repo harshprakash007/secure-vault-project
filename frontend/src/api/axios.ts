@@ -4,27 +4,21 @@ import axiosProvider, {
   InternalAxiosRequestConfig,
 } from "axios";
 
-// 1. Extend the default Axios config to allow our custom retry flag
 export interface CustomAxiosRequestConfig extends InternalAxiosRequestConfig {
   _isRetryAttempt?: boolean;
 }
 
-// 2. Define the shape of your backend error responses
 export interface ApiFault {
   fault: string;
 }
 
-// 3. Define your core data models
 export interface VaultAsset {
   id: string;
-  /** The file name, encrypted in the browser. Only someone with the file's link key can read it. */
   encrypted_filename: string;
   filename_iv: string;
-  /** Size of the encrypted file in storage. */
   size_bytes: number;
-  /** Public salt, needed to turn the passphrase into the key and the verifier. */
   crypto_salt: string;
-  uploaded_at: string; // Serialized as a string over JSON
+  uploaded_at: string;
   failed_attempts: number;
   burn_after: string | null;
   _count?: {
@@ -42,6 +36,12 @@ export interface TicketGenerationResponse {
   valid_until: string;
 }
 
+let onSessionEnded = (): void => {};
+
+export const setSessionEndedHandler = (handler: () => void): void => {
+  onSessionEnded = handler;
+};
+
 const networkClient = axiosProvider.create({
   baseURL: import.meta.env.VITE_API_BASE || "http://localhost:5000/api",
   withCredentials: true,
@@ -50,7 +50,6 @@ const networkClient = axiosProvider.create({
 networkClient.interceptors.response.use(
   (networkResponse: AxiosResponse) => networkResponse,
   async (networkFault: AxiosError<ApiFault>) => {
-    // Assert the config as our custom type
     const originalConfig = networkFault.config as CustomAxiosRequestConfig;
 
     if (!originalConfig) {
@@ -64,7 +63,7 @@ networkClient.interceptors.response.use(
       originalConfig.url?.includes("/download/");
 
     if (isDownloadOrTicket) {
-      return Promise.reject(networkFault); // Just pass the error to the component
+      return Promise.reject(networkFault);
     }
 
     if (
@@ -77,11 +76,15 @@ networkClient.interceptors.response.use(
       originalConfig._isRetryAttempt = true;
       try {
         await networkClient.post("/identity/renew");
-        return networkClient(originalConfig);
       } catch (renewalFault) {
-        window.location.href = "/auth/identify";
+        // Only a 401 means "signed out". After a dropped connection or a busy server the
+        // session is still good, so the page stays and shows an ordinary error.
+        if ((renewalFault as AxiosError).response?.status === 401) {
+          onSessionEnded();
+        }
         return Promise.reject(renewalFault);
       }
+      return networkClient(originalConfig);
     }
     return Promise.reject(networkFault);
   },

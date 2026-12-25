@@ -1,7 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <!-- Shield Background -->
-  <path d="M16 2L4 7v8c0 7 5 12 12 15 7-3 12-8 12-15V7l-12-5z" fill="#312e81"/>
-  <!-- Lock Symbol -->
-  <path d="M16 12c-2.2 0-4 1.8-4 4v3h8v-3c0-2.2-1.8-4-4-4z" fill="#06b6d4"/>
-  <rect x="15" y="19" width="2" height="3" fill="#06b6d4"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke-width="5">
+  <!-- A ring that is running out, like the 24 hours a file has -->
+  <style>.track{stroke:#0b5d4333}.left{stroke:#0b5d43}@media(prefers-color-scheme:dark){.track{stroke:#6fcfa733}.left{stroke:#6fcfa7}}</style>
+  <circle class="track" cx="16" cy="16" r="12"/>
+  <path class="left" d="M16 4a12 12 0 1 1-12 12"/>
 </svg>

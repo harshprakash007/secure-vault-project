@@ -1,4 +1,5 @@
-target
-*.iml
-.idea
+node_modules
+dist
 .env
+src/__tests__
+npm-debug.log

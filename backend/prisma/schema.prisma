@@ -1,0 +1,86 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model Account {
+  id                 String          @id @default(uuid())
+  email_address      String          @unique // Always lower case
+  credential_hash    String
+
+  is_verified        Boolean         @default(false)
+  verification_token String?         @unique // SHA-256 of the token in the emailed link
+  token_expires_at   DateTime?
+
+  auth_provider      String          @default("local")
+  provider_id        String?         @unique
+
+  registered_at      DateTime        @default(now())
+  mfa_challenges     AuthChallenge[]
+  vault_assets       VaultAsset[]
+  reservations       UploadReservation[]
+}
+
+model AuthChallenge {
+  id             String   @id @default(uuid())
+  account_id     String
+  challenge_hash String
+  browser_hash   String   @unique // SHA-256 of the cookie given to the browser that knew the password
+  expires_at     DateTime
+  attempts       Int      @default(0)
+  account        Account  @relation(fields: [account_id], references: [id], onDelete: Cascade)
+
+  @@index([account_id])
+}
+
+model VaultAsset {
+  id                   String         @id @default(uuid())
+  owner_id             String
+  encrypted_filename   String         @default("")
+  filename_iv          String         @default("")
+  s3_object_key        String         @unique
+  size_bytes           Int            @default(0)
+  crypto_iv            String
+  crypto_salt          String
+  // SHA-256 of the verifier that the browser derives from the passphrase and the link key.
+  access_verifier_hash String         @default("")
+  failed_attempts      Int            @default(0)
+  // Set when a download is granted. The file is destroyed once this time has passed.
+  burn_after           DateTime?
+  uploaded_at          DateTime       @default(now())
+  owner                Account        @relation(fields: [owner_id], references: [id], onDelete: Cascade)
+  access_tickets       AccessTicket[]
+
+  @@index([owner_id])
+  @@index([uploaded_at])
+  @@index([burn_after])
+  @@index([failed_attempts])
+}
+
+// An upload that was started. It counts towards the account's limits until it has expired.
+model UploadReservation {
+  id          String   @id @default(uuid()) // Becomes the file's id once the upload is confirmed
+  owner_id    String
+  storage_key String   @unique
+  size_bytes  Int
+  upload_id   String?
+  expires_at  DateTime
+  owner       Account  @relation(fields: [owner_id], references: [id], onDelete: Cascade)
+
+  @@index([owner_id])
+  @@index([expires_at])
+}
+
+model AccessTicket {
+  id                 String     @id @default(uuid())
+  asset_id           String
+  valid_until        DateTime
+  issued_at          DateTime   @default(now())
+  asset              VaultAsset @relation(fields: [asset_id], references: [id], onDelete: Cascade)
+
+  @@index([asset_id])
+}

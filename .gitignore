@@ -1,29 +1,34 @@
-# =========================
 # Dependencies
-# =========================
 node_modules/
 
-# =========================
 # Environment Variables
-# =========================
 .env
 .env.local
 .env.*.local
 backend/.env
 frontend/.env
 
-# =========================
+# User Data & Vault Storage
+backend/uploads/
+backend/temp/
+uploads/
+temp/
+
 # Build Outputs & Caches
-# =========================
 dist/
 build/
+frontend/dist/
+backend/dist/
 .vite/
 *.tsbuildinfo
 .eslintcache
 
-# =========================
+# Database (Local Testing)
+*.db
+*.db-journal
+*.sqlite3
+
 # System, IDEs, & Logs
-# =========================
 .DS_Store
 Thumbs.db
 *.log
@@ -32,4 +37,3 @@ yarn-debug.log*
 yarn-error.log*
 .vscode/
 .idea/
-target/

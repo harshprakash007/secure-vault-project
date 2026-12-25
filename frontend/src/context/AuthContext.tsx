@@ -1,80 +1,69 @@
-import React, { createContext, useState, useEffect, ReactNode, useContext } from "react";
-import networkClient from "../api/axios";
+import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from "react";
+import { AxiosError } from "axios";
+import toast from "react-hot-toast";
 import { useNavigate } from "react-router-dom";
+import networkClient, { setSessionEndedHandler } from "../api/axios";
 
-// 1. Define the shape of the user profile state
-export interface ProfilePayload {
-  isAuthenticated: boolean;
-  // Sent by POST /identity/finalize; absent after a silent renewal on page load
-  identifier?: string;
-  claim?: string;
-}
+export type SessionStatus = "checking" | "signed-in" | "signed-out" | "unreachable";
 
-// 2. Define the shape of the context value exposed to consumers
 export interface SessionContextValue {
-  activeProfile: ProfilePayload | null;
-  establishSession: (profilePayload: ProfilePayload) => void;
+  status: SessionStatus;
+  checkSession: () => Promise<void>;
+  establishSession: () => void;
   destroySession: () => Promise<void>;
-  isResolvingState: boolean;
+  forgetSession: () => void;
 }
 
-// 3. Create context with the appropriate type
-export const SessionContext = createContext<SessionContextValue | null>(null);
+const SessionContext = createContext<SessionContextValue | null>(null);
 
-// 4. Define props for the provider component
-interface SessionProviderProps {
-  children: ReactNode;
-}
-
-export const SessionProvider = ({ children }: SessionProviderProps) => {
-  const [activeProfile, setActiveProfile] = useState<ProfilePayload | null>(null);
-  const [isResolvingState, setIsResolvingState] = useState<boolean>(true);
+export const SessionProvider = ({ children }: { children: ReactNode }) => {
+  const [status, setStatus] = useState<SessionStatus>("checking");
   const navigate = useNavigate();
 
-  useEffect(() => {
-    const resolveInitialState = async () => {
-      try {
-        await networkClient.post("/identity/renew");
-        setActiveProfile({ isAuthenticated: true });
-      } catch (stateFault) {
-        setActiveProfile(null);
-      } finally {
-        setIsResolvingState(false);
-      }
-    };
-    resolveInitialState();
+  const checkSession = useCallback(async () => {
+    let answer: SessionStatus;
+    try {
+      await networkClient.post("/identity/renew");
+      answer = "signed-in";
+    } catch (fault) {
+      answer = (fault as AxiosError).response?.status === 401 ? "signed-out" : "unreachable";
+    }
+    // Someone may have signed in while this answer was on its way. It is then out of date.
+    setStatus((current) => (current === "signed-in" ? current : answer));
   }, []);
 
-  const establishSession = (profilePayload: ProfilePayload) => {
-    setActiveProfile(profilePayload);
+  useEffect(() => {
+    setSessionEndedHandler(() => setStatus("signed-out"));
+    void checkSession();
+  }, [checkSession]);
+
+  const establishSession = () => {
+    setStatus("signed-in");
     navigate("/workspace");
+  };
+
+  const forgetSession = () => {
+    setStatus("signed-out");
+    navigate("/auth/identify");
   };
 
   const destroySession = async () => {
     try {
       await networkClient.post("/identity/terminate");
-      setActiveProfile(null);
-      navigate("/auth/identify");
+      forgetSession();
     } catch (terminationFault) {
       console.error("Session destruction failed:", terminationFault);
+      toast.error("Could not sign out. Please check your connection and try again.");
     }
   };
 
   return (
-    <SessionContext.Provider
-    value={{
-      activeProfile,
-      establishSession,
-      destroySession,
-      isResolvingState,
-    }}
-    >
-    {!isResolvingState && children}
+    <SessionContext.Provider value={{ status, checkSession, establishSession, destroySession, forgetSession }}>
+      {children}
     </SessionContext.Provider>
   );
 };
 
-// 5. THE MISSING PIECE: The custom hook that the other components are looking for!
 export const useSession = (): SessionContextValue => {
   const context = useContext(SessionContext);
   if (!context) {

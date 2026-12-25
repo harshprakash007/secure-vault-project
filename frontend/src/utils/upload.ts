@@ -1,85 +1,123 @@
-// src/utils/upload.ts
-//
-// Sends one file to storage, encrypted. Small files go up in a single request.
-// Large files go up in parts: eight encrypted chunks at a time are encrypted,
-// sent and then dropped, so the browser never holds the whole file in memory.
+// Large files are encrypted and sent in parts, so the browser never holds a whole one in memory.
 
+import axios, { type AxiosError } from 'axios';
 import networkClient, { VaultAsset } from '../api/axios';
 import { encryptFileName, generateLinkKey, startFileEncryption } from './crypto';
+import { forgetLinkKey, rememberLinkKey } from './linkKeys';
 
 const CHUNKS_PER_PART = 8;
 
 interface UploadTicket {
     mode: 'single' | 'multipart';
     storageKey: string;
+    assetId: string;
     uploadUrl?: string;
     partCount?: number;
 }
 
-const putToStorage = async (url: string, body: Blob, contentType?: string): Promise<void> => {
-    const response = await fetch(url, {
-        method: 'PUT',
-        body,
-        headers: contentType ? { 'Content-Type': contentType } : undefined,
-    });
-    if (!response.ok) {
-        throw new Error(`Storage rejected the upload (${response.status})`);
+const MAX_TRIES = 4;
+
+/** A 4xx answer: repeating the request changes nothing. */
+const isRefusal = (fault: unknown): boolean => {
+    const status = (fault as AxiosError).response?.status;
+    return status !== undefined && status < 500;
+};
+
+export const withRetries = async <T>(work: () => Promise<T>, waitMillis = 1000, signal?: AbortSignal): Promise<T> => {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await work();
+        } catch (fault) {
+            if (isRefusal(fault) || signal?.aborted || attempt >= MAX_TRIES) {
+                throw fault;
+            }
+            await new Promise<void>(resolve => {
+                const timer = setTimeout(resolve, waitMillis * 2 ** (attempt - 1));
+                signal?.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+            });
+        }
     }
 };
 
 export interface UploadResult {
     asset: VaultAsset;
-    /** The file's random key. Never sent to the server; the caller must keep it. */
-    linkKey: string;
+    /** False if this browser could not store the file's key, which is lost when the page closes. */
+    isKeySaved: boolean;
+}
+
+export interface UploadOptions {
+    onProgress?: (fraction: number) => void;
+    /** Has no effect once every byte has arrived. */
+    signal?: AbortSignal;
+    waitMillis?: number;
 }
 
 export const encryptAndUpload = async (
     file: File,
     passphrase: string,
-    onProgress?: (fraction: number) => void
+    { onProgress, signal, waitMillis }: UploadOptions = {}
 ): Promise<UploadResult> => {
     const linkKey = generateLinkKey();
     const encryption = await startFileEncryption(file, passphrase, linkKey);
     const { encryptedNameHex, nameIvHex } = await encryptFileName(file.name, linkKey);
 
-    // The upload is issued for exactly this many bytes.
-    const ticketResponse = await networkClient.get<UploadTicket>('/assets/presigned-url', {
+    const { data: ticket } = await networkClient.get<UploadTicket>('/assets/presigned-url', {
         params: { size_bytes: encryption.encryptedSize },
+        signal,
     });
-    const ticket = ticketResponse.data;
 
-    const encryptChunks = async (from: number, to: number): Promise<Blob> => {
+    let sentBefore = 0;
+    const sendChunks = async (from: number, to: number, urlFor: () => Promise<string>): Promise<void> => {
         const chunks: ArrayBuffer[] = [];
         for (let i = from; i < to; i++) {
             chunks.push(await encryption.encryptChunk(i));
         }
-        return new Blob(chunks, { type: 'application/octet-stream' });
+        const body = new Blob(chunks, { type: 'application/octet-stream' });
+        // Sending the same bytes twice is harmless: storage keeps the last copy.
+        await withRetries(async () => axios.put(await urlFor(), body, {
+            headers: { 'Content-Type': 'application/octet-stream' },
+            onUploadProgress: ({ loaded }) => onProgress?.(Math.min(1, (sentBefore + loaded) / encryption.encryptedSize)),
+            signal,
+        }), waitMillis, signal);
+        sentBefore += body.size;
     };
 
-    if (ticket.mode === 'multipart') {
-        const partCount = ticket.partCount as number;
-        for (let part = 1; part <= partCount; part++) {
-            const links = await networkClient.post<{ urls: Record<number, string> }>('/assets/upload-parts', {
-                storage_key: ticket.storageKey,
-                part_numbers: [part],
-            });
-            const firstChunk = (part - 1) * CHUNKS_PER_PART;
-            const body = await encryptChunks(firstChunk, Math.min(firstChunk + CHUNKS_PER_PART, encryption.chunkCount));
-            await putToStorage(links.data.urls[part], body);
-            onProgress?.(part / partCount);
+    try {
+        if (ticket.mode === 'multipart') {
+            for (let part = 1; part <= (ticket.partCount as number); part++) {
+                const firstChunk = (part - 1) * CHUNKS_PER_PART;
+                await sendChunks(firstChunk, Math.min(firstChunk + CHUNKS_PER_PART, encryption.chunkCount), async () => {
+                    const links = await networkClient.post<{ urls: Record<number, string> }>('/assets/upload-parts', {
+                        storage_key: ticket.storageKey,
+                        part_numbers: [part],
+                    }, { signal });
+                    return links.data.urls[part];
+                });
+            }
+        } else {
+            await sendChunks(0, encryption.chunkCount, async () => ticket.uploadUrl as string);
         }
-    } else {
-        await putToStorage(ticket.uploadUrl as string, await encryptChunks(0, encryption.chunkCount), 'application/octet-stream');
-        onProgress?.(1);
+    } catch (fault) {
+        // Gives the reserved space back. If this fails, the server does it later.
+        await networkClient.post('/assets/cancel-upload', { storage_key: ticket.storageKey }).catch(() => undefined);
+        throw fault;
     }
 
-    const confirmed = await networkClient.post<{ asset: VaultAsset }>('/assets/confirm-upload', {
-        access_verifier: encryption.verifierHex,
-        iv: encryption.ivHex,
-        salt: encryption.saltHex,
-        encrypted_filename: encryptedNameHex,
-        filename_iv: nameIvHex,
-        storage_key: ticket.storageKey,
-    });
-    return { asset: confirmed.data.asset, linkKey };
+    // Before confirming: if the answer is lost, the file may exist, and without its key nobody could
+    // open it.
+    const isKeySaved = rememberLinkKey(ticket.assetId, linkKey);
+    try {
+        const confirmed = await withRetries(() => networkClient.post<{ asset: VaultAsset }>('/assets/confirm-upload', {
+            access_verifier: encryption.verifierHex,
+            iv: encryption.ivHex,
+            salt: encryption.saltHex,
+            encrypted_filename: encryptedNameHex,
+            filename_iv: nameIvHex,
+            storage_key: ticket.storageKey,
+        }), waitMillis);
+        return { asset: confirmed.data.asset, isKeySaved };
+    } catch (fault) {
+        if (isRefusal(fault)) forgetLinkKey(ticket.assetId);
+        throw fault;
+    }
 };

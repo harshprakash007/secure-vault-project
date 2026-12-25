@@ -1,29 +1,38 @@
-import React from "react";
+import React, { useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useSession } from "../context/AuthContext";
+import { usePageTitle } from "../hooks/usePageTitle";
+import Button from "./Button";
+import Loading from "./Loading";
+import Wordmark from "./Wordmark";
 
-interface ProtectedRouteProps {
-  children: React.ReactNode;
-}
+const Unreachable = () => {
+  usePageTitle("No connection");
+  const { checkSession } = useSession();
+  const [isTrying, setIsTrying] = useState(false);
 
-const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
-  // Using our custom typed hook instead of useContext directly
-  const { activeProfile, isResolvingState } = useSession();
+  const tryAgain = async () => {
+    setIsTrying(true);
+    await checkSession();
+    setIsTrying(false);
+  };
 
-  if (isResolvingState) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-screen bg-slate-950 gap-4">
-      <div className="w-10 h-10 border-2 border-slate-700 border-t-cyan-400 rounded-full animate-spin"></div>
-      <p className="text-xs font-bold tracking-widest uppercase text-slate-500">Verifying session...</p>
-      </div>
-    );
-  }
+  return (
+    <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center gap-4 px-5">
+      <p className="text-accent"><Wordmark /></p>
+      <h1 className="text-3xl font-semibold">Can't reach the server</h1>
+      <p role="alert" className="text-muted">Check your connection, then try again. Files you have stored are not affected.</p>
+      <Button onClick={tryAgain} isBusy={isTrying}>Try again</Button>
+    </main>
+  );
+};
 
-  if (!activeProfile) {
-    return <Navigate to="/auth/identify" replace />;
-  }
+const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
+  const { status } = useSession();
 
-  // ReactNode can be rendered directly
+  if (status === "checking") return <Loading />;
+  if (status === "unreachable") return <Unreachable />;
+  if (status === "signed-out") return <Navigate to="/auth/identify" replace />;
   return <>{children}</>;
 };
 

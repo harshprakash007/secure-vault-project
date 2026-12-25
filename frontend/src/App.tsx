@@ -1,35 +1,35 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 
-// Importing default exports using clean, standard terminology
 import Login from './pages/Login';
 import VerifyOTP from './pages/VerifyOTP';
-import Dashboard from './pages/Dashboard';
 import Register from './pages/Register';
 import ProtectedRoute from './components/ProtectedRoute';
 import DownloadPage from './pages/DownloadPage';
 import VerifyEmail from './pages/VerifyEmail';
-import Account from './pages/Account';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
+import Loading from './components/Loading';
+
+// Loaded only after signing in, so someone opening a share link does not download them.
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Account = lazy(() => import('./pages/Account'));
 
 const App: React.FC = () => {
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-200 font-sans flex flex-col selection:bg-cyan-500/30 selection:text-cyan-50">
+    <Suspense fallback={<Loading />}>
     <Routes>
     <Route path="/" element={<Navigate to="/workspace" replace />} />
 
-    {/* Redirect /dashboard to /workspace to fix the mismatch */}
     <Route path="/dashboard" element={<Navigate to="/workspace" replace />} />
 
     <Route path="/auth/identify" element={<Login />} />
     <Route path="/auth/provision" element={<Register />} />
     <Route path="/auth/challenge" element={<VerifyOTP />} />
     <Route path="/forgot-password" element={<ForgotPassword />} />
-    <Route path="/reset-password/:token" element={<ResetPassword />} />
-    <Route path="/download/:id" element={<DownloadPage />} />
+    <Route path="/reset-password" element={<ResetPassword />} />
     <Route path="/ticket/:ticketId" element={<DownloadPage />} />
-    <Route path="/verify/:token" element={<VerifyEmail />} />
+    <Route path="/verify" element={<VerifyEmail />} />
 
     <Route
     path="/workspace"
@@ -47,8 +47,10 @@ const App: React.FC = () => {
       </ProtectedRoute>
     }
     />
+
+    <Route path="*" element={<Navigate to="/workspace" replace />} />
     </Routes>
-    </div>
+    </Suspense>
   );
 };
 
